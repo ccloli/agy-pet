@@ -436,11 +436,20 @@ body {
   height: 100%;
   object-fit: contain;
   opacity: 0;
+  z-index: 1;
   pointer-events: none;
+  transition: opacity 0.2s ease;
 }
 
 .pet-video.is-front {
   opacity: 1;
+  z-index: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-video {
+    transition: none;
+  }
 }
 
 .empty-badge {

@@ -68,6 +68,8 @@ let currentDshState: PetState | null = null;
 let dshOneShotActive = false;
 let dshDragActive = false;
 let videoPlayToken = 0;
+let outgoingPauseTimer: ReturnType<typeof setTimeout> | null = null;
+const VIDEO_CROSSFADE_MS = 220;
 
 const CODEX_ROW_RUN_RIGHT = 1;
 const CODEX_ROW_RUN_LEFT = 2;
@@ -459,12 +461,34 @@ function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
 
   const onReady = (): void => {
     if (token !== videoPlayToken) return;
-    nextEl.classList.add('is-front');
-    oldEl.classList.remove('is-front');
-    oldEl.pause();
-    activeVideoSlot = nextSlot;
-    void nextEl.play().catch(() => {});
-    refreshMousePassThrough();
+    if (outgoingPauseTimer) {
+      clearTimeout(outgoingPauseTimer);
+      outgoingPauseTimer = null;
+    }
+
+    // Clear stale handlers on outgoing buffer immediately so it cannot hijack state while fading out
+    oldEl.onended = null;
+    oldEl.onerror = null;
+
+    const finishSwap = (): void => {
+      if (token !== videoPlayToken) return;
+      nextEl.classList.add('is-front');
+      oldEl.classList.remove('is-front');
+      activeVideoSlot = nextSlot;
+      refreshMousePassThrough();
+      // Keep outgoing clip alive during the 200ms crossfade so it fades smoothly without freezing
+      outgoingPauseTimer = setTimeout(() => {
+        outgoingPauseTimer = null;
+        if (!oldEl.classList.contains('is-front')) {
+          oldEl.pause();
+        }
+      }, VIDEO_CROSSFADE_MS);
+    };
+
+    void nextEl
+      .play()
+      .then(() => finishSwap())
+      .catch(() => finishSwap());
   };
 
   nextEl.addEventListener('loadeddata', onReady, { once: true });
