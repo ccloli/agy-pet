@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+    <linearGradient id="visorGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+  </defs>
+  <!-- Soft outer glow / halo ring -->
+  <circle cx="64" cy="68" r="46" fill="#3b82f6" opacity="0.14" />
+  <!-- Cute cat-ear antenna -->
+  <path d="M36 42 L29 22 L49 34 Z" fill="url(#bodyGrad)" stroke="#1d4ed8" stroke-width="3" stroke-linejoin="round" />
+  <path d="M92 42 L99 22 L79 34 Z" fill="url(#bodyGrad)" stroke="#1d4ed8" stroke-width="3" stroke-linejoin="round" />
+  <path d="M36 37 L33 27 L44 34 Z" fill="#93c5fd" />
+  <path d="M92 37 L95 27 L84 34 Z" fill="#93c5fd" />
+  <!-- Rounded companion body -->
+  <rect x="26" y="34" width="76" height="66" rx="28" fill="url(#bodyGrad)" stroke="#1d4ed8" stroke-width="3.5" />
+  <!-- Face screen -->
+  <rect x="36" y="46" width="56" height="36" rx="16" fill="url(#visorGrad)" />
+  <!-- Expressive glowing eyes -->
+  <circle cx="52" cy="63" r="6" fill="#38bdf8" />
+  <circle cx="54" cy="61" r="2.2" fill="#ffffff" />
+  <circle cx="76" cy="63" r="6" fill="#38bdf8" />
+  <circle cx="78" cy="61" r="2.2" fill="#ffffff" />
+  <!-- Happy smile -->
+  <path d="M58 72 Q64 77 70 72" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round" />
+  <!-- Cheek blushes -->
+  <ellipse cx="44" cy="70" rx="3.5" ry="2" fill="#f472b6" opacity="0.7" />
+  <ellipse cx="84" cy="70" rx="3.5" ry="2" fill="#f472b6" opacity="0.7" />
+  <!-- Floating little paws -->
+  <ellipse cx="46" cy="102" rx="8" ry="5" fill="#60a5fa" stroke="#1d4ed8" stroke-width="2.5" />
+  <ellipse cx="82" cy="102" rx="8" ry="5" fill="#60a5fa" stroke="#1d4ed8" stroke-width="2.5" />
+  <!-- Status spark -->
+  <path d="M104 20 L106.5 26.5 L113 29 L106.5 31.5 L104 38 L101.5 31.5 L95 29 L101.5 26.5 Z" fill="#fbbf24" />
+</svg>

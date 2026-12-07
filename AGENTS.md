@@ -35,7 +35,7 @@ Agy Pet is composed of four decoupled layers:
   - All HTTP endpoints listen strictly on `127.0.0.1`, require `x-agy-pet-token` for write operations, reject cross-site `Sec-Fetch-Site`, and confine all file paths via `path.resolve` + prefix checks (including Zip-Slip protection on zip extraction).
   - Never execute shell commands with interpolated user input; use `execFile` with argument arrays (especially in `reply-bridge.ts` and `window-focus.ts`).
 - **Asset Licensing & Boundaries**:
-  - Do not bundle third-party character assets in this repository. Only our original MIT-licensed `assets/default-pet/` and `assets/logo.svg` ship with the repo.
+  - Do not bundle third-party character assets in this repository. Only `assets/logo.svg` ships with the repo by default (optional future built-in pets placed under `assets/pets/` or `assets/default-pet/` are auto-discovered by the registry).
   - External directories (`~/.codex/pets`, `~/.dsh/dsh-pet`) are strictly read-only discovery sources; delete operations are only permitted inside `${PLUGIN_DATA}/pets/`.
 
 ## Commands
@@ -45,7 +45,6 @@ Agy Pet is composed of four decoupled layers:
 - `npm run lint` — Run ESLint across `src/` and `scripts/`.
 - `npm test` — Run unit and integration tests via `node --test`.
 - `npm run dev:pet` — Start daemon + Electron pet window directly in standalone dev mode.
-- `npm run gen:default-pet` — Regenerate the built-in original default Codex v1 spritesheet (`assets/default-pet/`).
 
 ## Commit Convention
 
