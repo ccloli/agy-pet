@@ -1,0 +1,115 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseJsonc } from './jsonc.ts';
+import { writePrivateJson } from './paths.ts';
+import type { AppConfig, WindowPosition } from './types.ts';
+
+export const DEFAULT_GALLERY_INDEX_URL =
+  'https://raw.githubusercontent.com/legeling/awesome-codex-pet/main/pets.json';
+
+export const DEFAULT_CONFIG: AppConfig = {
+  activePetId: '',
+  scale: 1,
+  opacity: 1,
+  alwaysOnTop: true,
+  lockPosition: false,
+  visible: true,
+  showBubble: true,
+  bubbleDurationMs: 12_000,
+  position: null,
+  discoverCodexDir: true,
+  discoverDshDir: true,
+  customDshPaths: [],
+  galleryIndexUrl: DEFAULT_GALLERY_INDEX_URL,
+};
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+function sanitizePosition(raw: unknown): WindowPosition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as { x?: unknown; y?: unknown };
+  if (typeof obj.x !== 'number' || typeof obj.y !== 'number') return null;
+  if (!Number.isFinite(obj.x) || !Number.isFinite(obj.y)) return null;
+  return { x: Math.round(obj.x), y: Math.round(obj.y) };
+}
+
+export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): AppConfig {
+  const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const scale =
+    typeof input.scale === 'number' && Number.isFinite(input.scale)
+      ? clamp(Number(input.scale.toFixed(2)), 0.5, 2.0)
+      : base.scale;
+  const opacity =
+    typeof input.opacity === 'number' && Number.isFinite(input.opacity)
+      ? clamp(Number(input.opacity.toFixed(2)), 0.3, 1.0)
+      : base.opacity;
+  const bubbleDurationMs =
+    typeof input.bubbleDurationMs === 'number' && Number.isFinite(input.bubbleDurationMs)
+      ? clamp(Math.round(input.bubbleDurationMs), 3_000, 60_000)
+      : base.bubbleDurationMs;
+
+  const customDshPaths = Array.isArray(input.customDshPaths)
+    ? input.customDshPaths
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .map((item) => item.trim())
+    : base.customDshPaths;
+
+  const galleryIndexUrl =
+    typeof input.galleryIndexUrl === 'string' && /^https?:\/\//i.test(input.galleryIndexUrl.trim())
+      ? input.galleryIndexUrl.trim()
+      : base.galleryIndexUrl;
+
+  return {
+    activePetId:
+      typeof input.activePetId === 'string' && input.activePetId.trim() !== ''
+        ? input.activePetId.trim()
+        : base.activePetId,
+    scale,
+    opacity,
+    alwaysOnTop:
+      typeof input.alwaysOnTop === 'boolean' ? input.alwaysOnTop : base.alwaysOnTop,
+    lockPosition:
+      typeof input.lockPosition === 'boolean' ? input.lockPosition : base.lockPosition,
+    visible: typeof input.visible === 'boolean' ? input.visible : base.visible,
+    showBubble: typeof input.showBubble === 'boolean' ? input.showBubble : base.showBubble,
+    bubbleDurationMs,
+    position:
+      input.position === null
+        ? null
+        : input.position !== undefined
+          ? sanitizePosition(input.position)
+          : base.position,
+    discoverCodexDir:
+      typeof input.discoverCodexDir === 'boolean'
+        ? input.discoverCodexDir
+        : base.discoverCodexDir,
+    discoverDshDir:
+      typeof input.discoverDshDir === 'boolean' ? input.discoverDshDir : base.discoverDshDir,
+    customDshPaths,
+    galleryIndexUrl,
+  };
+}
+
+export function configFilePath(dataDir: string): string {
+  return join(dataDir, 'config.json');
+}
+
+export function loadConfig(dataDir: string): AppConfig {
+  const file = configFilePath(dataDir);
+  if (!existsSync(file)) return { ...DEFAULT_CONFIG };
+  try {
+    const raw = parseJsonc<Record<string, unknown>>(readFileSync(file, 'utf8'));
+    return sanitizeConfig(raw, DEFAULT_CONFIG);
+  } catch {
+    return { ...DEFAULT_CONFIG };
+  }
+}
+
+export function saveConfig(dataDir: string, patch: Partial<AppConfig>): AppConfig {
+  const current = loadConfig(dataDir);
+  const next = sanitizeConfig({ ...current, ...patch }, current);
+  writePrivateJson(configFilePath(dataDir), next);
+  return next;
+}

@@ -1,0 +1,245 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { zipSync } from 'fflate';
+import { parseJsonc } from './jsonc.ts';
+import { parseImageDimensions } from './image-meta.ts';
+import { DEFAULT_CONFIG, loadConfig, saveConfig } from './config.ts';
+import { SessionStateStore } from './state-machine.ts';
+import {
+  deleteManagedPet,
+  discoverAllPets,
+  importPetFromPath,
+  resolvePetAssetFile,
+} from './pet-registry.ts';
+import { fetchGalleryIndex, installGalleryPet } from './gallery.ts';
+
+function makeMinimalPng(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  return buf;
+}
+
+function makeMinimalWebpVP8X(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(30);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(22, 4);
+  buf.write('WEBP', 8, 'ascii');
+  buf.write('VP8X', 12, 'ascii');
+  buf.writeUInt32LE(10, 16);
+  const w = width - 1;
+  const h = height - 1;
+  buf[24] = w & 0xff;
+  buf[25] = (w >> 8) & 0xff;
+  buf[26] = (w >> 16) & 0xff;
+  buf[27] = h & 0xff;
+  buf[28] = (h >> 8) & 0xff;
+  buf[29] = (h >> 16) & 0xff;
+  return buf;
+}
+
+test('parseJsonc handles line comments, block comments, strings with slashes, and trailing commas', () => {
+  const sample = `{
+    // line comment
+    "url": "https://example.com//keep/*this*/",
+    /* multi-line
+       block comment */
+    "items": [1, 2, 3,],
+  }`;
+  const parsed = parseJsonc<{ url: string; items: number[] }>(sample);
+  assert.equal(parsed.url, 'https://example.com//keep/*this*/');
+  assert.deepEqual(parsed.items, [1, 2, 3]);
+});
+
+test('parseImageDimensions decodes PNG and WebP VP8X dimensions', () => {
+  const png = parseImageDimensions(makeMinimalPng(1536, 1872));
+  assert.deepEqual(png, { width: 1536, height: 1872, format: 'png' });
+
+  const webp = parseImageDimensions(makeMinimalWebpVP8X(1536, 2288));
+  assert.deepEqual(webp, { width: 1536, height: 2288, format: 'webp' });
+});
+
+test('config loads defaults and persists clamped updates', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pet-cfg-'));
+  try {
+    assert.deepEqual(loadConfig(dir), DEFAULT_CONFIG);
+    const updated = saveConfig(dir, { scale: 99, opacity: 0.1, position: { x: 100.4, y: 200.6 } });
+    assert.equal(updated.scale, 2);
+    assert.equal(updated.opacity, 0.3);
+    assert.deepEqual(updated.position, { x: 100, y: 201 });
+    assert.equal(loadConfig(dir).scale, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('SessionStateStore prioritizes waiting > error > done > working > review > thinking and expires terminal states', () => {
+  let clock = 1000;
+  const store = new SessionStateStore({ bubbleDurationMs: 10_000, now: () => clock });
+
+  store.applyHook({
+    hookEventName: 'PreInvocation',
+    conversationId: 'c1',
+    cwd: '/work/demo-app',
+    lastUserInput: 'Fix auth bug',
+  });
+  assert.equal(store.getDisplayState().state, 'thinking');
+  assert.equal(store.getDisplayState().workspaceName, 'demo-app');
+
+  // Second session calls ask_question -> waiting wins priority
+  clock += 500;
+  store.applyHook({
+    hookEventName: 'PreToolUse',
+    conversationId: 'c2',
+    toolCall: { name: 'ask_question', args: { questions: [{ question: 'Pick a database?' }] } },
+  });
+  const waiting = store.getDisplayState();
+  assert.equal(waiting.state, 'waiting');
+  assert.equal(waiting.conversationId, 'c2');
+  assert.equal(waiting.needsWindowFocus, true);
+  assert.match(waiting.detail, /Pick a database/);
+
+  // c2 finishes normally -> done beats c1 thinking
+  clock += 500;
+  store.applyHook({
+    hookEventName: 'Stop',
+    conversationId: 'c2',
+    terminationReason: 'NO_TOOL_CALL',
+  });
+  const done = store.getDisplayState();
+  assert.equal(done.state, 'done');
+  assert.equal(done.canReply, true);
+
+  // After bubbleDurationMs, c2 expires and c1 thinking surfaces again
+  clock += 11_000;
+  assert.equal(store.getDisplayState().state, 'thinking');
+  assert.equal(store.getDisplayState().conversationId, 'c1');
+});
+
+test('pet-registry discovers Codex v2 + dsh-pet packs, imports zip/spritesheet, and enforces read-only boundaries', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-reg-'));
+  try {
+    const pluginRoot = join(sandbox, 'plugin');
+    const dataDir = join(sandbox, 'data');
+    const codexHome = join(sandbox, 'codex-home');
+    const dshHome = join(sandbox, 'dsh-home');
+
+    // Create external Codex v2 pet
+    const codexPetDir = join(codexHome, 'pets', 'pixel-cat');
+    mkdirSync(codexPetDir, { recursive: true });
+    writeFileSync(
+      join(codexPetDir, 'pet.json'),
+      JSON.stringify({ id: 'pixel-cat', displayName: 'Pixel Cat', spriteVersionNumber: 2 }),
+    );
+    writeFileSync(join(codexPetDir, 'spritesheet.webp'), makeMinimalWebpVP8X(1536, 2288));
+
+    // Create external dsh-pet sub-pack
+    const dshSubDir = join(dshHome, 'dsh-pet', 'pet');
+    const dshAnimDir = join(dshSubDir, 'whale-animation');
+    mkdirSync(dshAnimDir, { recursive: true });
+    writeFileSync(join(dshAnimDir, 'idle1.webm'), Buffer.from('fake-webm'));
+    writeFileSync(join(dshAnimDir, 'work1.webm'), Buffer.from('fake-webm'));
+    writeFileSync(
+      join(dshSubDir, 'whale-config.json'),
+      JSON.stringify({
+        pets: [{ id: 'whale1', name: '大肥鱼' }],
+        animations: {
+          idle: ['idle1'],
+          clicks: ['idle1'],
+          events: { workStatus: ['work1', 'work1', 'work1', 'work1', 'work1', 'work1'] },
+        },
+      }),
+    );
+
+    const pets = discoverAllPets({
+      pluginRoot,
+      dataDir,
+      config: DEFAULT_CONFIG,
+      env: { CODEX_HOME: codexHome, DSH_HOME: dshHome },
+    });
+
+    assert.equal(pets.length, 2);
+    const codexPet = pets.find((p) => p.format === 'codex-v2');
+    const dshPet = pets.find((p) => p.format === 'dsh-webm');
+    assert.ok(codexPet);
+    assert.ok(dshPet);
+    assert.equal(codexPet.codex?.rows, 11);
+    assert.equal(dshPet.name, '大肥鱼');
+    assert.ok(resolvePetAssetFile(dshPet, 'anim/idle1.webm'));
+    assert.equal(resolvePetAssetFile(codexPet, '../escape.txt'), null);
+
+    // Deleting external read-only pet must throw
+    assert.throws(() => deleteManagedPet(dataDir, codexPet), /只允许删除/);
+
+    // Import from a zip archive
+    const zipBytes = zipSync({
+      'my-zip-pet/pet.json': Buffer.from(
+        JSON.stringify({ id: 'zip-fox', displayName: 'Zip Fox', spriteVersionNumber: 1 }),
+      ),
+      'my-zip-pet/spritesheet.png': makeMinimalPng(1536, 1872),
+    });
+    const zipPath = join(sandbox, 'zip-fox.zip');
+    writeFileSync(zipPath, zipBytes);
+
+    const imported = importPetFromPath(dataDir, zipPath);
+    assert.equal(imported.source, 'managed');
+    assert.equal(imported.format, 'codex-v1');
+    assert.equal(imported.name, 'Zip Fox');
+    assert.equal(deleteManagedPet(dataDir, imported), true);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('gallery fetches index and installs pet into managed dir', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-gal-'));
+  try {
+    const fakePng = makeMinimalPng(1536, 2288);
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('pets.json')) {
+        return new Response(
+          JSON.stringify({
+            pets: [
+              {
+                id: 'neko--alice',
+                name: 'Neko',
+                localized_names: { zh: '小猫' },
+                spriteVersionNumber: 2,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('pet.json')) {
+        return new Response(
+          JSON.stringify({ id: 'neko--alice', displayName: 'Neko', spriteVersionNumber: 2 }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(fakePng, { status: 200, headers: { 'content-type': 'image/png' } });
+    };
+
+    const list = await fetchGalleryIndex(
+      'https://example.test/pets.json',
+      [],
+      '小猫',
+      mockFetch,
+    );
+    assert.equal(list.length, 1);
+    assert.equal(list[0]!.localizedName, '小猫');
+
+    const installed = await installGalleryPet(sandbox, list[0]!, mockFetch);
+    assert.equal(installed.format, 'codex-v2');
+    assert.equal(installed.source, 'managed');
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
