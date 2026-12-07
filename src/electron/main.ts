@@ -386,6 +386,17 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
+      label: 'dsh-pet 随机丰富动作',
+      type: 'checkbox',
+      checked: cfg?.dshRandomAnimations ?? true,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ dshRandomAnimations: item.checked }),
+        });
+      },
+    },
+    {
       label: '任务完成后自动隐藏气泡',
       type: 'checkbox',
       checked: cfg?.autoHideDoneBubble ?? false,

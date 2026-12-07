@@ -13,7 +13,14 @@ import { unzipSync } from 'fflate';
 import { readImageDimensions } from './image-meta.ts';
 import { parseJsonc } from './jsonc.ts';
 import { codexPetsDir, dshPetDir, isInsideDir, managedPetsDir } from './paths.ts';
-import type { AppConfig, CodexPetMeta, DshPetMeta, PetRecord, PetSource } from './types.ts';
+import type {
+  AppConfig,
+  CodexPetMeta,
+  DshAnimationCategory,
+  DshPetMeta,
+  PetRecord,
+  PetSource,
+} from './types.ts';
 
 const MAX_ZIP_UNCOMPRESSED_BYTES = 150 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 1000;
@@ -127,9 +134,13 @@ interface RawDshConfig {
     idle?: unknown;
     clicks?: unknown;
     drag?: unknown;
+    categories?: unknown;
     events?: {
       workStatus?: unknown;
     };
+  };
+  animationWeights?: {
+    idle?: unknown;
   };
 }
 
@@ -148,6 +159,38 @@ function parseDshWorkStatus(raw: unknown): Array<string[]> {
     slots.push(asStringArray(raw[i]));
   }
   return slots;
+}
+
+function parseDshCategories(
+  raw: unknown,
+  availableStems: ReadonlySet<string>,
+): DshAnimationCategory[] {
+  if (!Array.isArray(raw)) return [];
+  const categories: DshAnimationCategory[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as {
+      id?: unknown;
+      weight?: unknown;
+      actions?: unknown;
+      noMirror?: unknown;
+    };
+    const id = typeof obj.id === 'string' && obj.id.trim() !== '' ? obj.id.trim() : '动作';
+    const weight =
+      typeof obj.weight === 'number' && Number.isFinite(obj.weight) && obj.weight > 0
+        ? obj.weight
+        : 0;
+    const actions = asStringArray(obj.actions).filter((name) => availableStems.has(name));
+    if (weight > 0 && actions.length > 0) {
+      categories.push({
+        id,
+        weight,
+        actions,
+        ...(obj.noMirror === true ? { noMirror: true } : {}),
+      });
+    }
+  }
+  return categories;
 }
 
 function collectAvailableVideoStems(dirs: string[]): Set<string> {
@@ -197,6 +240,12 @@ function buildDshRecord(params: {
   const clicks = filterExisting(asStringArray(rawCfg.animations?.clicks));
   const drag = filterExisting(asStringArray(rawCfg.animations?.drag));
   const workStatus = parseDshWorkStatus(rawCfg.animations?.events?.workStatus).map(filterExisting);
+  const categories = parseDshCategories(rawCfg.animations?.categories, availableStems);
+  const rawIdleWeight = rawCfg.animationWeights?.idle;
+  const idleWeight =
+    typeof rawIdleWeight === 'number' && Number.isFinite(rawIdleWeight) && rawIdleWeight > 0
+      ? rawIdleWeight
+      : 20;
 
   // Fallback: if config has no matching idle files on disk, use the first available video
   const resolvedIdle = [...idle];
@@ -221,6 +270,8 @@ function buildDshRecord(params: {
     clicks,
     drag,
     workStatus,
+    categories,
+    idleWeight,
     avatarFile: params.avatarFile,
   };
 

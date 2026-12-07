@@ -20,6 +20,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   showBubble: true,
   autoHideDoneBubble: false,
   cursorLook: true,
+  dshRandomAnimations: true,
   bubbleDurationMs: 12_000,
   position: null,
   discoverCodexDir: true,
@@ -91,6 +92,10 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
         ? input.autoHideDoneBubble
         : base.autoHideDoneBubble,
     cursorLook: typeof input.cursorLook === 'boolean' ? input.cursorLook : base.cursorLook,
+    dshRandomAnimations:
+      typeof input.dshRandomAnimations === 'boolean'
+        ? input.dshRandomAnimations
+        : base.dshRandomAnimations,
     bubbleDurationMs,
     position:
       input.position === null

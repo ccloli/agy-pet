@@ -4,6 +4,9 @@ import {
   decideDshTransition,
   getDshPoolForState,
   hasDedicatedDshPool,
+  pickDshAnimFromPool,
+  pickDshIdleNext,
+  shouldRotateDshClip,
   type DshOneShotReason,
 } from '../core/dsh-playback.ts';
 import type { DaemonSnapshot, PetRecord, PetState, SessionBubbleItem } from '../core/types.ts';
@@ -73,6 +76,7 @@ let activeVideoSlot: 0 | 1 = 0;
 let frontVideoToken = 0;
 let frontVideoPetId = '';
 let frontVideoAnim = '';
+let frontVideoWasCategory = false;
 let pendingVideoPetId = '';
 let pendingVideoAnim = '';
 let currentDshState: PetState | null = null;
@@ -401,12 +405,8 @@ function renderCodexFrame(ts: number): void {
   );
 }
 
-function pickRandom<T>(items: T[], avoid?: T): T | null {
-  if (items.length === 0) return null;
-  if (items.length === 1) return items[0] ?? null;
-  const filtered = avoid !== undefined ? items.filter((i) => i !== avoid) : items;
-  const pool = filtered.length > 0 ? filtered : items;
-  return pool[Math.floor(Math.random() * pool.length)] ?? null;
+function getDshRandomAnimations(): boolean {
+  return snapshot?.config.dshRandomAnimations ?? true;
 }
 
 function getFrontVideoEl(): HTMLVideoElement {
@@ -442,6 +442,7 @@ function resetDshVideoState(): void {
   frontVideoToken = 0;
   frontVideoPetId = '';
   frontVideoAnim = '';
+  frontVideoWasCategory = false;
   pendingVideoPetId = '';
   pendingVideoAnim = '';
   currentDshState = null;
@@ -453,7 +454,7 @@ function resetDshVideoState(): void {
 function pickDshAnimForState(pet: PetRecord, state: PetState, avoidAnim?: string): string | null {
   if (!pet.dsh) return null;
   const pool = getDshPoolForState(pet.dsh, state);
-  return pickRandom(pool, avoidAnim);
+  return pickDshAnimFromPool(pool, getDshRandomAnimations(), avoidAnim);
 }
 
 function playDshForState(pet: PetRecord, state: PetState, conversationId: string | null): void {
@@ -468,28 +469,96 @@ function playDshForState(pet: PetRecord, state: PetState, conversationId: string
     isTerminal,
     isTerminal ? state : null,
     isTerminal && state === 'done' ? conversationId : null,
+    false,
   );
 }
 
-function queueDeferredLoopTransition(frontEl: HTMLVideoElement, token: number): void {
+function syncFrontLoopOrRotation(frontEl: HTMLVideoElement, token: number): void {
+  if (dshDragActive || dshOneShotReason !== null) return;
+  if (!currentPet?.dsh || currentDshState === null) return;
+  const randomAnimations = getDshRandomAnimations();
+  const activeDeferred =
+    ACTIVE_WORK_STATES.has(currentDshState) &&
+    !getDshPoolForState(currentPet.dsh, currentDshState).includes(frontVideoAnim);
+  if (activeDeferred || shouldRotateDshClip(currentPet.dsh, currentDshState, randomAnimations)) {
+    if (frontEl.ended) {
+      queueClipEndTransition(frontEl, token);
+      frontEl.onended?.(new Event('ended'));
+    } else {
+      queueClipEndTransition(frontEl, token);
+    }
+  } else {
+    frontEl.loop = true;
+    frontEl.onended = null;
+  }
+}
+
+function queueClipEndTransition(frontEl: HTMLVideoElement, token: number): void {
   frontEl.loop = false;
   frontEl.onended = () => {
     if (token !== frontVideoToken || !frontEl.classList.contains('is-front')) return;
     if (pendingVideoAnim) return;
     if (!currentPet?.dsh || dshDragActive) return;
+
+    const randomAnimations = getDshRandomAnimations();
     const latestState = snapshot?.display.state ?? 'idle';
+
+    if (latestState === 'idle') {
+      currentDshState = 'idle';
+      const nextIdle = pickDshIdleNext(currentPet.dsh, {
+        randomAnimations,
+        lastAnim: frontVideoAnim,
+        lastWasCategory: frontVideoWasCategory,
+      });
+      if (!nextIdle) return;
+      if (frontVideoPetId === currentPet.id && nextIdle.anim === frontVideoAnim) {
+        frontVideoWasCategory = nextIdle.isCategory;
+        if (shouldRotateDshClip(currentPet.dsh, 'idle', randomAnimations)) {
+          queueClipEndTransition(frontEl, token);
+        } else {
+          frontEl.loop = true;
+          frontEl.onended = null;
+        }
+        void frontEl.play().catch(() => {});
+        return;
+      }
+      playDshVideo(currentPet, nextIdle.anim, false, null, null, nextIdle.isCategory);
+      return;
+    }
+
     const pool = getDshPoolForState(currentPet.dsh, latestState);
     const isTerminal =
       (latestState === 'done' || latestState === 'error') &&
       hasDedicatedDshPool(currentPet.dsh, latestState);
-    if (!isTerminal && frontVideoPetId === currentPet.id && pool.includes(frontVideoAnim)) {
+    const targetAnim = pickDshAnimFromPool(
+      pool,
+      randomAnimations,
+      randomAnimations ? frontVideoAnim : undefined,
+    );
+    if (!targetAnim) return;
+
+    if (!isTerminal && frontVideoPetId === currentPet.id && targetAnim === frontVideoAnim) {
       currentDshState = latestState;
-      frontEl.loop = true;
-      frontEl.onended = null;
+      frontVideoWasCategory = false;
+      if (shouldRotateDshClip(currentPet.dsh, latestState, randomAnimations)) {
+        queueClipEndTransition(frontEl, token);
+      } else {
+        frontEl.loop = true;
+        frontEl.onended = null;
+      }
       void frontEl.play().catch(() => {});
       return;
     }
-    playDshForState(currentPet, latestState, snapshot?.display.conversationId ?? null);
+
+    currentDshState = latestState;
+    playDshVideo(
+      currentPet,
+      targetAnim,
+      isTerminal,
+      isTerminal ? latestState : null,
+      isTerminal && latestState === 'done' ? (snapshot?.display.conversationId ?? null) : null,
+      false,
+    );
   };
 }
 
@@ -499,6 +568,7 @@ function playDshVideo(
   once: boolean,
   oneShotReason: DshOneShotReason | null = null,
   doneConvId: string | null = null,
+  isCategory = false,
 ): void {
   if (!animName) return;
 
@@ -507,9 +577,9 @@ function playDshVideo(
     cancelPendingDshLoad();
     dshOneShotReason = null;
     dshDoneConvId = null;
+    frontVideoWasCategory = isCategory;
     const frontEl = getFrontVideoEl();
-    frontEl.loop = true;
-    frontEl.onended = null;
+    syncFrontLoopOrRotation(frontEl, frontVideoToken);
     if (frontEl.paused || frontEl.ended) {
       void frontEl.play().catch(() => {});
     }
@@ -548,7 +618,7 @@ function playDshVideo(
     }
     const fallbackIdle = pet.dsh?.idle[0];
     if (fallbackIdle && fallbackIdle !== animName) {
-      playDshVideo(pet, fallbackIdle, false);
+      playDshVideo(pet, fallbackIdle, false, null, null, false);
     }
   };
 
@@ -568,6 +638,7 @@ function playDshVideo(
       frontVideoToken = token;
       frontVideoPetId = pet.id;
       frontVideoAnim = animName;
+      frontVideoWasCategory = isCategory;
       pendingVideoPetId = '';
       pendingVideoAnim = '';
 
@@ -585,30 +656,31 @@ function playDshVideo(
           currentDshState = null;
           if (currentPet?.dsh && !dshDragActive) {
             const latestState = snapshot?.display.state ?? 'idle';
-            const pool = getDshPoolForState(currentPet.dsh, latestState);
+            const randomAnimations = getDshRandomAnimations();
+            const rawPool = getDshPoolForState(currentPet.dsh, latestState);
+            const effectivePool = !randomAnimations && rawPool.length > 0 ? [rawPool[0]!] : rawPool;
             const isTerminal =
               (latestState === 'done' || latestState === 'error') &&
               hasDedicatedDshPool(currentPet.dsh, latestState);
-            if (!isTerminal && frontVideoPetId === currentPet.id && pool.includes(frontVideoAnim)) {
+            if (
+              !isTerminal &&
+              frontVideoPetId === currentPet.id &&
+              effectivePool.includes(frontVideoAnim)
+            ) {
               currentDshState = latestState;
-              nextEl.loop = true;
-              nextEl.onended = null;
+              frontVideoWasCategory = false;
+              syncFrontLoopOrRotation(nextEl, token);
               void nextEl.play().catch(() => {});
               return;
             }
             playDshForState(currentPet, latestState, snapshot?.display.conversationId ?? null);
           }
         };
-      } else if (
-        !dshDragActive &&
-        currentPet?.id === pet.id &&
-        currentPet.dsh &&
-        currentDshState &&
-        ACTIVE_WORK_STATES.has(currentDshState) &&
-        !getDshPoolForState(currentPet.dsh, currentDshState).includes(animName)
-      ) {
-        // Active sub-state shifted while this clip was loading: finish this cycle, then crossfade
-        queueDeferredLoopTransition(nextEl, token);
+      } else if (dshDragActive) {
+        nextEl.loop = true;
+        nextEl.onended = null;
+      } else if (currentPet?.id === pet.id && currentPet.dsh && currentDshState) {
+        syncFrontLoopOrRotation(nextEl, token);
       } else {
         nextEl.loop = true;
         nextEl.onended = null;
@@ -693,11 +765,13 @@ function syncPetAsset(snap: DaemonSnapshot): void {
       dshDragActive = false;
     }
 
+    const randomAnimations = snap.config.dshRandomAnimations;
     const decision = decideDshTransition({
       petId: nextPet.id,
       dsh: nextPet.dsh,
       petChanged,
       dragActive: dshDragActive,
+      randomAnimations,
       oneShotReason: dshOneShotReason,
       doneConvId: dshDoneConvId,
       currentState: currentDshState,
@@ -710,12 +784,22 @@ function syncPetAsset(snap: DaemonSnapshot): void {
       sessions: snap.display.sessions,
     });
 
-    if (decision.kind === 'keep-looping') {
+    if (decision.kind === 'noop') {
+      // Keep playback uninterrupted, while applying any live dshRandomAnimations toggle cleanly at cycle end
+      if (
+        !dshDragActive &&
+        dshOneShotReason === null &&
+        !pendingVideoAnim &&
+        frontVideoPetId === nextPet.id &&
+        frontVideoAnim
+      ) {
+        syncFrontLoopOrRotation(getFrontVideoEl(), frontVideoToken);
+      }
+    } else if (decision.kind === 'keep-looping') {
       currentDshState = decision.nextState;
       if (decision.cancelPending) cancelPendingDshLoad();
       const frontEl = getFrontVideoEl();
-      frontEl.loop = true;
-      frontEl.onended = null;
+      syncFrontLoopOrRotation(frontEl, frontVideoToken);
       if (frontEl.paused || frontEl.ended) {
         void frontEl.play().catch(() => {});
       }
@@ -728,7 +812,7 @@ function syncPetAsset(snap: DaemonSnapshot): void {
       if (frontEl.ended) {
         playDshForState(nextPet, decision.nextState, snap.display.conversationId);
       } else {
-        queueDeferredLoopTransition(frontEl, frontVideoToken);
+        queueClipEndTransition(frontEl, frontVideoToken);
       }
     } else if (decision.kind === 'play-now') {
       currentDshState = decision.nextState;
@@ -741,6 +825,7 @@ function syncPetAsset(snap: DaemonSnapshot): void {
           decision.once,
           decision.oneShotReason,
           decision.doneConvId,
+          false,
         );
       }
     }
@@ -1130,7 +1215,7 @@ stageEl.addEventListener('pointermove', (e) => {
     dshDragActive = true;
     dshOneShotReason = null;
     dshDoneConvId = null;
-    const dragClip = pickRandom(currentPet.dsh.drag);
+    const dragClip = pickDshAnimFromPool(currentPet.dsh.drag, getDshRandomAnimations());
     if (dragClip) playDshVideo(currentPet, dragClip, false);
   }
   const dx = e.screenX - lastScreenX;
@@ -1201,7 +1286,11 @@ stageEl.addEventListener('pointerup', () => {
   if (currentPet.codex) {
     clickWaveUntil = performance.now() + 1400;
   } else if (currentPet.dsh && currentPet.dsh.clicks.length > 0) {
-    const clip = pickRandom(currentPet.dsh.clicks, frontVideoAnim || pendingVideoAnim);
+    const clip = pickDshAnimFromPool(
+      currentPet.dsh.clicks,
+      getDshRandomAnimations(),
+      frontVideoAnim || pendingVideoAnim,
+    );
     if (clip) playDshVideo(currentPet, clip, true, 'click');
   }
 });

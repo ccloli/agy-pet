@@ -25,6 +25,13 @@ export interface CodexPetMeta {
   imageHeight: number;
 }
 
+export interface DshAnimationCategory {
+  id: string;
+  weight: number;
+  actions: string[];
+  noMirror?: boolean;
+}
+
 /**
  * Subset of dsh-pet's config.jsonc animation definitions consumed by Agy Pet.
  * workStatus slots follow dsh-pet's fixed index contract:
@@ -36,6 +43,8 @@ export interface DshPetMeta {
   clicks: string[];
   drag: string[];
   workStatus: Array<string[]>;
+  categories?: DshAnimationCategory[];
+  idleWeight?: number;
   avatarFile?: string;
 }
 
@@ -68,6 +77,7 @@ export interface AppConfig {
   showBubble: boolean;
   autoHideDoneBubble: boolean;
   cursorLook: boolean;
+  dshRandomAnimations: boolean;
   bubbleDurationMs: number;
   position: WindowPosition | null;
   discoverCodexDir: boolean;

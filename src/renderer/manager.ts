@@ -30,6 +30,7 @@ const cfgLockEl = document.getElementById('cfg-lock') as HTMLInputElement;
 const cfgBubbleEl = document.getElementById('cfg-bubble') as HTMLInputElement;
 const cfgAutoHideDoneEl = document.getElementById('cfg-auto-hide-done') as HTMLInputElement;
 const cfgCursorLookEl = document.getElementById('cfg-cursor-look') as HTMLInputElement;
+const cfgDshRandomEl = document.getElementById('cfg-dsh-random') as HTMLInputElement;
 const cfgDiscoverCodexEl = document.getElementById('cfg-discover-codex') as HTMLInputElement;
 const cfgDiscoverDshEl = document.getElementById('cfg-discover-dsh') as HTMLInputElement;
 const customDshListEl = document.getElementById('custom-dsh-list') as HTMLUListElement;
@@ -236,6 +237,7 @@ function renderSettings(snap: DaemonSnapshot): void {
   cfgBubbleEl.checked = c.showBubble;
   cfgAutoHideDoneEl.checked = c.autoHideDoneBubble;
   cfgCursorLookEl.checked = c.cursorLook;
+  cfgDshRandomEl.checked = c.dshRandomAnimations;
   cfgDiscoverCodexEl.checked = c.discoverCodexDir;
   cfgDiscoverDshEl.checked = c.discoverDshDir;
 
@@ -554,6 +556,10 @@ cfgAutoHideDoneEl.addEventListener(
 cfgCursorLookEl.addEventListener(
   'change',
   () => void patchConfig({ cursorLook: cfgCursorLookEl.checked }),
+);
+cfgDshRandomEl.addEventListener(
+  'change',
+  () => void patchConfig({ dshRandomAnimations: cfgDshRandomEl.checked }),
 );
 cfgDiscoverCodexEl.addEventListener(
   'change',

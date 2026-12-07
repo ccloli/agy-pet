@@ -1,4 +1,4 @@
-import type { DshPetMeta, PetState, SessionBubbleItem } from './types.ts';
+import type { DshAnimationCategory, DshPetMeta, PetState, SessionBubbleItem } from './types.ts';
 
 export type DshOneShotReason = 'click' | 'done' | 'error';
 
@@ -32,6 +32,10 @@ export function getDshPoolForState(dsh: DshPetMeta, state: PetState): string[] {
   return dsh.idle;
 }
 
+export function getValidDshCategories(dsh: DshPetMeta): DshAnimationCategory[] {
+  return (dsh.categories ?? []).filter((c) => c.weight > 0 && c.actions.length > 0);
+}
+
 export function isDshActiveWorkAnim(dsh: DshPetMeta, animName: string): boolean {
   if (!animName) return false;
   for (const state of ACTIVE_WORK_STATE_LIST) {
@@ -41,11 +45,88 @@ export function isDshActiveWorkAnim(dsh: DshPetMeta, animName: string): boolean 
   return false;
 }
 
+export function pickDshAnimFromPool(
+  pool: readonly string[],
+  randomAnimations: boolean,
+  avoidAnim?: string,
+  rand: () => number = Math.random,
+): string | null {
+  if (pool.length === 0) return null;
+  if (!randomAnimations || pool.length === 1) {
+    return pool[0] ?? null;
+  }
+  const filtered = avoidAnim ? pool.filter((item) => item !== avoidAnim) : pool;
+  const candidates = filtered.length > 0 ? filtered : pool;
+  const idx = Math.min(candidates.length - 1, Math.floor(rand() * candidates.length));
+  return candidates[idx] ?? candidates[0] ?? null;
+}
+
+export function shouldRotateDshClip(
+  dsh: DshPetMeta,
+  state: PetState,
+  randomAnimations: boolean,
+): boolean {
+  if (!randomAnimations) return false;
+  if (state === 'idle') {
+    return dsh.idle.length > 1 || getValidDshCategories(dsh).length > 0;
+  }
+  if ((state === 'done' || state === 'error') && hasDedicatedDshPool(dsh, state)) {
+    return false;
+  }
+  return getDshPoolForState(dsh, state).length > 1;
+}
+
+export function pickDshIdleNext(
+  dsh: DshPetMeta,
+  opts: {
+    randomAnimations: boolean;
+    lastAnim: string;
+    lastWasCategory: boolean;
+    rand?: () => number;
+  },
+): { anim: string; isCategory: boolean } | null {
+  const rand = opts.rand ?? Math.random;
+  if (dsh.idle.length === 0) return null;
+  if (!opts.randomAnimations) {
+    return { anim: dsh.idle[0]!, isCategory: false };
+  }
+
+  const categories = getValidDshCategories(dsh);
+  // Always return to calm idle breath after any category performance
+  if (opts.lastWasCategory || categories.length === 0) {
+    const idleAnim = pickDshAnimFromPool(dsh.idle, true, opts.lastAnim, rand);
+    return idleAnim ? { anim: idleAnim, isCategory: false } : null;
+  }
+
+  const idleWeight = Math.max(10, dsh.idleWeight ?? 20);
+  const catWeightSum = categories.reduce((sum, c) => sum + c.weight, 0);
+  const roll = rand() * (idleWeight + catWeightSum);
+
+  if (roll < idleWeight) {
+    const idleAnim = pickDshAnimFromPool(dsh.idle, true, opts.lastAnim, rand);
+    return idleAnim ? { anim: idleAnim, isCategory: false } : null;
+  }
+
+  let cursor = roll - idleWeight;
+  let pickedCategory = categories[categories.length - 1]!;
+  for (const cat of categories) {
+    if (cursor < cat.weight) {
+      pickedCategory = cat;
+      break;
+    }
+    cursor -= cat.weight;
+  }
+
+  const action = pickDshAnimFromPool(pickedCategory.actions, true, opts.lastAnim, rand);
+  return action ? { anim: action, isCategory: true } : null;
+}
+
 export interface DshPlaybackContext {
   petId: string;
   dsh: DshPetMeta;
   petChanged: boolean;
   dragActive: boolean;
+  randomAnimations: boolean;
   oneShotReason: DshOneShotReason | null;
   doneConvId: string | null;
   currentState: PetState | null;
@@ -108,23 +189,35 @@ export function decideDshTransition(ctx: DshPlaybackContext): DshTransitionDecis
   const hasFront = !ctx.petChanged && ctx.frontPetId === ctx.petId && Boolean(ctx.frontAnim);
   const hasPending = !ctx.petChanged && ctx.pendingPetId === ctx.petId && Boolean(ctx.pendingAnim);
 
-  // Exact same state (bubble text/title refresh only): never disturb current playback
-  if (!ctx.petChanged && ctx.nextState === ctx.currentState && (hasFront || hasPending)) {
-    return { kind: 'noop' };
-  }
-
-  const targetPool = getDshPoolForState(ctx.dsh, ctx.nextState);
+  const rawTargetPool = getDshPoolForState(ctx.dsh, ctx.nextState);
+  // In deterministic (non-random) mode, each state strictly targets only the first clip in its pool
+  const effectiveTargetPool =
+    !ctx.randomAnimations && rawTargetPool.length > 0 ? [rawTargetPool[0]!] : rawTargetPool;
   const isDedicatedTerminal =
     (ctx.nextState === 'done' || ctx.nextState === 'error') &&
     hasDedicatedDshPool(ctx.dsh, ctx.nextState);
 
+  // Exact same state (bubble text/title refresh only): never disturb current playback,
+  // except when randomAnimations was just disabled while a category/secondary clip is playing.
+  if (!ctx.petChanged && ctx.nextState === ctx.currentState && (hasFront || hasPending)) {
+    const deterministicMismatch =
+      !ctx.randomAnimations &&
+      !isDedicatedTerminal &&
+      effectiveTargetPool.length > 0 &&
+      ((hasPending && !effectiveTargetPool.includes(ctx.pendingAnim)) ||
+        (!hasPending && hasFront && !effectiveTargetPool.includes(ctx.frontAnim)));
+    if (!deterministicMismatch) {
+      return { kind: 'noop' };
+    }
+  }
+
   // Currently visible front clip already satisfies the target state's pool
-  if (!isDedicatedTerminal && hasFront && targetPool.includes(ctx.frontAnim)) {
+  if (!isDedicatedTerminal && hasFront && effectiveTargetPool.includes(ctx.frontAnim)) {
     return { kind: 'keep-looping', nextState: ctx.nextState, cancelPending: hasPending };
   }
 
   // Already loading a clip that satisfies the target state's pool
-  if (!isDedicatedTerminal && hasPending && targetPool.includes(ctx.pendingAnim)) {
+  if (!isDedicatedTerminal && hasPending && effectiveTargetPool.includes(ctx.pendingAnim)) {
     return { kind: 'keep-pending', nextState: ctx.nextState };
   }
 
@@ -133,6 +226,7 @@ export function decideDshTransition(ctx: DshPlaybackContext): DshTransitionDecis
   if (
     !ctx.petChanged &&
     ctx.currentState !== null &&
+    ctx.currentState !== ctx.nextState &&
     ACTIVE_WORK_STATES.has(ctx.currentState) &&
     ACTIVE_WORK_STATES.has(ctx.nextState)
   ) {

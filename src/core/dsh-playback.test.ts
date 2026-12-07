@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decideDshTransition, type DshPlaybackContext } from './dsh-playback.ts';
+import {
+  decideDshTransition,
+  pickDshAnimFromPool,
+  pickDshIdleNext,
+  shouldRotateDshClip,
+  type DshPlaybackContext,
+} from './dsh-playback.ts';
 import type { DshPetMeta, SessionBubbleItem } from './types.ts';
 
 const OFFICIAL_LIKE_DSH: DshPetMeta = {
@@ -10,12 +16,17 @@ const OFFICIAL_LIKE_DSH: DshPetMeta = {
   drag: ['拖拽-晃动'],
   workStatus: [
     ['工作状态-思考冒泡'], // 0 thinking
-    ['工作状态-忙碌点按'], // 1 working
+    ['工作状态-忙碌点按', '写代码'], // 1 working
     ['工作状态-清点归档'], // 2 review
     ['工作状态-原地踱步张望'], // 3 waiting
     ['工作状态-雀跃庆祝'], // 4 done
     ['工作状态-垂头叹气冒汗'], // 5 error
   ],
+  categories: [
+    { id: '小动作', weight: 40, actions: ['超大伸懒腰', '悠闲哼歌'] },
+    { id: '吃喝', weight: 40, actions: ['吃Token', '涮火锅'] },
+  ],
+  idleWeight: 20,
 };
 
 function makeSession(conversationId: string, state: SessionBubbleItem['state']): SessionBubbleItem {
@@ -38,6 +49,7 @@ function makeCtx(overrides: Partial<DshPlaybackContext> = {}): DshPlaybackContex
     dsh: OFFICIAL_LIKE_DSH,
     petChanged: false,
     dragActive: false,
+    randomAnimations: true,
     oneShotReason: null,
     doneConvId: null,
     currentState: 'thinking',
@@ -256,4 +268,116 @@ test('decideDshTransition: never restarts fallback idle clip on minimalist pack 
       cancelPending: false,
     });
   }
+});
+
+test('pickDshAnimFromPool & shouldRotateDshClip: strictly pick first and disable rotation when randomAnimations is false', () => {
+  const pool = ['工作状态-忙碌点按', '写代码', '轻快记录'];
+  assert.equal(pickDshAnimFromPool(pool, false, '工作状态-忙碌点按'), '工作状态-忙碌点按');
+  assert.equal(
+    pickDshAnimFromPool(pool, true, '工作状态-忙碌点按', () => 0),
+    '写代码',
+  );
+
+  assert.equal(shouldRotateDshClip(OFFICIAL_LIKE_DSH, 'idle', false), false);
+  assert.equal(shouldRotateDshClip(OFFICIAL_LIKE_DSH, 'working', false), false);
+  assert.equal(shouldRotateDshClip(OFFICIAL_LIKE_DSH, 'idle', true), true);
+  assert.equal(shouldRotateDshClip(OFFICIAL_LIKE_DSH, 'working', true), true);
+  assert.equal(shouldRotateDshClip(OFFICIAL_LIKE_DSH, 'thinking', true), false);
+});
+
+test('pickDshIdleNext: rolls weighted categories when enabled, always returns to idle after category, and locks to idle[0] when disabled', () => {
+  // Disabled -> always idle[0]
+  assert.deepEqual(
+    pickDshIdleNext(OFFICIAL_LIKE_DSH, {
+      randomAnimations: false,
+      lastAnim: '待机',
+      lastWasCategory: false,
+      rand: () => 0.99,
+    }),
+    { anim: '待机', isCategory: false },
+  );
+
+  // Enabled, roll in [0, 20) out of 100 -> stays in idle (avoiding lastAnim)
+  assert.deepEqual(
+    pickDshIdleNext(OFFICIAL_LIKE_DSH, {
+      randomAnimations: true,
+      lastAnim: '待机',
+      lastWasCategory: false,
+      rand: () => 0.1,
+    }),
+    { anim: '待机2', isCategory: false },
+  );
+
+  // Enabled, roll in [20, 60) -> category 0 ('小动作')
+  const cat1 = pickDshIdleNext(OFFICIAL_LIKE_DSH, {
+    randomAnimations: true,
+    lastAnim: '待机',
+    lastWasCategory: false,
+    rand: () => 0.3,
+  });
+  assert.equal(cat1?.isCategory, true);
+  assert.ok(cat1 && ['超大伸懒腰', '悠闲哼歌'].includes(cat1.anim));
+
+  // Enabled, after category finishes -> guaranteed return to calm idle
+  const backIdle = pickDshIdleNext(OFFICIAL_LIKE_DSH, {
+    randomAnimations: true,
+    lastAnim: '吃Token',
+    lastWasCategory: true,
+    rand: () => 0.9,
+  });
+  assert.equal(backIdle?.isCategory, false);
+  assert.ok(backIdle && ['待机', '待机2'].includes(backIdle.anim));
+});
+
+test('decideDshTransition: settles immediately back to index 0 when randomAnimations is toggled off mid-category or secondary clip', () => {
+  // Playing a category clip while idle, user disables randomAnimations -> immediately play idle[0]
+  assert.deepEqual(
+    decideDshTransition(
+      makeCtx({
+        randomAnimations: false,
+        currentState: 'idle',
+        frontAnim: '吃Token',
+        nextState: 'idle',
+      }),
+    ),
+    {
+      kind: 'play-now',
+      nextState: 'idle',
+      once: false,
+      oneShotReason: null,
+      doneConvId: null,
+    },
+  );
+
+  // Already playing idle[0] when randomAnimations is false -> noop
+  assert.deepEqual(
+    decideDshTransition(
+      makeCtx({
+        randomAnimations: false,
+        currentState: 'idle',
+        frontAnim: '待机',
+        nextState: 'idle',
+      }),
+    ),
+    { kind: 'noop' },
+  );
+
+  // Playing secondary working clip ('写代码') when randomAnimations is disabled -> immediately play workStatus[1][0]
+  assert.deepEqual(
+    decideDshTransition(
+      makeCtx({
+        randomAnimations: false,
+        currentState: 'working',
+        frontAnim: '写代码',
+        nextState: 'working',
+      }),
+    ),
+    {
+      kind: 'play-now',
+      nextState: 'working',
+      once: false,
+      oneShotReason: null,
+      doneConvId: null,
+    },
+  );
 });
