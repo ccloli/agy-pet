@@ -78,6 +78,7 @@ export interface AppConfig {
   alwaysOnTop: boolean;
   lockPosition: boolean;
   visible: boolean;
+  showTrayIcon: boolean;
   showBubble: boolean;
   autoHideDoneBubble: boolean;
   cursorLook: boolean;

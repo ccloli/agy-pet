@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   alwaysOnTop: true,
   lockPosition: false,
   visible: true,
+  showTrayIcon: true,
   showBubble: true,
   autoHideDoneBubble: false,
   cursorLook: true,
@@ -89,6 +90,7 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
     alwaysOnTop: typeof input.alwaysOnTop === 'boolean' ? input.alwaysOnTop : base.alwaysOnTop,
     lockPosition: typeof input.lockPosition === 'boolean' ? input.lockPosition : base.lockPosition,
     visible: typeof input.visible === 'boolean' ? input.visible : base.visible,
+    showTrayIcon: typeof input.showTrayIcon === 'boolean' ? input.showTrayIcon : base.showTrayIcon,
     showBubble: typeof input.showBubble === 'boolean' ? input.showBubble : base.showBubble,
     autoHideDoneBubble:
       typeof input.autoHideDoneBubble === 'boolean'

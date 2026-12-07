@@ -394,6 +394,17 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
+      label: t(locale, 'menu.showTray'),
+      type: 'checkbox',
+      checked: cfg?.showTrayIcon ?? true,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ showTrayIcon: item.checked }),
+        });
+      },
+    },
+    {
       label: t(locale, 'menu.dshRandom'),
       type: 'checkbox',
       checked: cfg?.dshRandomAnimations ?? true,
@@ -461,15 +472,28 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
 }
 
 function refreshTrayMenu(): void {
-  if (!tray) return;
+  if (!tray || tray.isDestroyed()) return;
   tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+}
+
+function syncTrayIcon(show: boolean): void {
+  if (show) {
+    if (!tray || tray.isDestroyed()) {
+      createTrayIcon();
+    } else {
+      refreshTrayMenu();
+    }
+  } else if (tray) {
+    if (!tray.isDestroyed()) tray.destroy();
+    tray = null;
+  }
 }
 
 function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const prevScale = latestSnapshot?.config.scale;
   const prevAlwaysOnTop = latestSnapshot?.config.alwaysOnTop;
   latestSnapshot = snap;
-  refreshTrayMenu();
+  syncTrayIcon(snap.config.showTrayIcon ?? true);
   if (managerWin && !managerWin.isDestroyed()) {
     managerWin.setTitle(t(getCurrentLocale(), 'app.managerTitle'));
   }
@@ -1046,7 +1070,7 @@ if (!singleLock) {
     registerIpcHandlers();
     latestSnapshot = await daemonRequest<DaemonSnapshot>('/api/snapshot');
     createPetWindow(latestSnapshot);
-    createTrayIcon();
+    syncTrayIcon(latestSnapshot?.config.showTrayIcon ?? true);
     startDaemonSseLoop();
     startCursorTracking();
   });

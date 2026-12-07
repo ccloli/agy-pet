@@ -35,6 +35,7 @@ const valOpacityEl = document.getElementById('val-opacity') as HTMLElement;
 const cfgBubbleSecEl = document.getElementById('cfg-bubble-sec') as HTMLInputElement;
 const valBubbleSecEl = document.getElementById('val-bubble-sec') as HTMLElement;
 const cfgVisibleEl = document.getElementById('cfg-visible') as HTMLInputElement;
+const cfgShowTrayEl = document.getElementById('cfg-show-tray') as HTMLInputElement;
 const cfgTopEl = document.getElementById('cfg-top') as HTMLInputElement;
 const cfgLockEl = document.getElementById('cfg-lock') as HTMLInputElement;
 const cfgBubbleEl = document.getElementById('cfg-bubble') as HTMLInputElement;
@@ -281,6 +282,7 @@ function renderSettings(snap: DaemonSnapshot): void {
   syncRangeVisual(cfgBubbleSecEl, secText);
 
   cfgVisibleEl.checked = c.visible;
+  cfgShowTrayEl.checked = c.showTrayIcon;
   cfgTopEl.checked = c.alwaysOnTop;
   cfgLockEl.checked = c.lockPosition;
   cfgBubbleEl.checked = c.showBubble;
@@ -621,6 +623,10 @@ cfgBubbleSecEl.addEventListener('change', () => {
 });
 
 cfgVisibleEl.addEventListener('change', () => void patchConfig({ visible: cfgVisibleEl.checked }));
+cfgShowTrayEl.addEventListener(
+  'change',
+  () => void patchConfig({ showTrayIcon: cfgShowTrayEl.checked }),
+);
 cfgTopEl.addEventListener('change', () => void patchConfig({ alwaysOnTop: cfgTopEl.checked }));
 cfgLockEl.addEventListener('change', () => void patchConfig({ lockPosition: cfgLockEl.checked }));
 cfgBubbleEl.addEventListener('change', () => void patchConfig({ showBubble: cfgBubbleEl.checked }));
