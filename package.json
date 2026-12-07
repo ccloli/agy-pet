@@ -15,6 +15,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,html,css}\" \"scripts/**/*.mjs\" \"*.json\"",
     "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
     "dev:pet": "npm run build && node dist/daemon-cli.mjs",
+    "install:local": "npm run build && node scripts/install-local.mjs",
     "check": "npm run build && npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
