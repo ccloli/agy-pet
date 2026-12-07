@@ -23,7 +23,7 @@ test('plugin manifest and JSON configs match Antigravity structural rules', () =
   assert.ok(Array.isArray(hooks['agy-pet-status'].PreInvocation));
   assert.ok(Array.isArray(hooks['agy-pet-status'].PostInvocation));
   assert.ok(Array.isArray(hooks['agy-pet-status'].Stop));
-  assert.ok(Array.isArray(hooks['agy-pet-status'].PreToolUse));
+  assert.equal(hooks['agy-pet-status'].PreToolUse, undefined);
   assert.ok(Array.isArray(hooks['agy-pet-status'].PostToolUse));
 
   const mcp = JSON.parse(readFileSync(resolve('mcp_config.json'), 'utf8')) as {
@@ -142,11 +142,20 @@ test('built dist bundles integrate end-to-end: MCP server + hook reporter + repl
     assert.match(statusText, /Agent state: done/);
     assert.match(statusText, /Reply bridge sidecar: connected/);
 
-    // Trigger text reply via daemon -> reply-bridge -> mock agentapi
+    // Verify same-origin UI routes serve pet.html & manager.html
     const rt = JSON.parse(readFileSync(join(agyHome, 'runtime.json'), 'utf8')) as {
       port: number;
       token: string;
     };
+    const petHtml = await fetch(`http://127.0.0.1:${rt.port}/ui/pet.html`);
+    assert.equal(petHtml.status, 200);
+    assert.match(petHtml.headers.get('content-type') ?? '', /text\/html/);
+    const managerHtml = await fetch(`http://127.0.0.1:${rt.port}/ui/manager.html`);
+    assert.equal(managerHtml.status, 200);
+    const badUi = await fetch(`http://127.0.0.1:${rt.port}/ui/secret.json`);
+    assert.equal(badUi.status, 404);
+
+    // Trigger text reply via daemon -> reply-bridge -> mock agentapi
     const replyResp = await fetch(`http://127.0.0.1:${rt.port}/api/reply`, {
       method: 'POST',
       headers: {

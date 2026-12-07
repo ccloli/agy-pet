@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { appendLog, logFilePath } from './core/logger.ts';
 import { defaultDataDir } from './core/paths.ts';
 import type { DaemonSnapshot, GalleryEntry, PetRecord } from './core/types.ts';
 import { probeRunningDaemon, spawnElectronPet } from './daemon/launcher.ts';
@@ -48,7 +49,10 @@ async function ensureDaemonConnection(
     daemonToken: daemon.token,
     dataDir,
     detached: false,
-    onLog: (msg) => console.error(`[agy-pet] ${msg}`),
+    onLog: (msg) => {
+      appendLog('mcp', 'INFO', msg);
+      console.error(`[agy-pet] ${msg}`);
+    },
   })
     .then((child) => {
       uiChild = child;
@@ -119,6 +123,7 @@ async function main(): Promise<void> {
         `Visible: ${snap.config.visible} | Scale: ${snap.config.scale}x | Bubble: ${snap.config.showBubble}`,
         `Reply bridge sidecar: ${snap.replyBridgeAvailable ? 'connected' : 'not enabled'}`,
         `Managed pets dir: ${snap.petsDir}`,
+        `Log file: ${logFilePath()}`,
       ].filter(Boolean);
       return textResult(lines.join('\n'));
     },

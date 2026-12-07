@@ -13,13 +13,13 @@ import {
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { appendLog } from '../core/logger.ts';
 import type { DaemonSnapshot } from '../core/types.ts';
 
 const DAEMON_URL = process.env.AGY_PET_DAEMON_URL?.trim() || '';
 const DAEMON_TOKEN = process.env.AGY_PET_DAEMON_TOKEN?.trim() || '';
 const PLUGIN_ROOT = process.env.AGY_PET_PLUGIN_ROOT?.trim() || resolve(__dirname, '..', '..');
-const DATA_DIR =
-  process.env.AGY_PET_DATA_DIR?.trim() || join(homedir(), '.agy-pet', 'data');
+const DATA_DIR = process.env.AGY_PET_DATA_DIR?.trim() || join(homedir(), '.agy-pet', 'data');
 
 // Isolate Chromium userData & single-instance lock from generic `%APPDATA%\Electron`
 app.setName('agy-pet');
@@ -354,6 +354,12 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
 
   petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   petWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  petWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    appendLog('electron', 'ERROR', `petWin did-fail-load (${code}): ${desc} [${url}]`);
+  });
+  petWin.webContents.on('console-message', (_e, level, msg) => {
+    if (level >= 2) appendLog('electron:pet', level >= 3 ? 'ERROR' : 'WARN', msg);
+  });
 
   petWin.once('ready-to-show', () => {
     if (!petWin || petWin.isDestroyed()) return;
@@ -366,7 +372,11 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
     petWin = null;
   });
 
-  void petWin.loadFile(resolve(__dirname, '..', 'renderer', 'pet.html'));
+  if (DAEMON_URL) {
+    void petWin.loadURL(`${DAEMON_URL}/ui/pet.html`);
+  } else {
+    void petWin.loadFile(resolve(__dirname, '..', 'renderer', 'pet.html'));
+  }
 }
 
 function openManagerWindow(): void {
@@ -393,11 +403,21 @@ function openManagerWindow(): void {
   });
 
   managerWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  managerWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    appendLog('electron', 'ERROR', `managerWin did-fail-load (${code}): ${desc} [${url}]`);
+  });
+  managerWin.webContents.on('console-message', (_e, level, msg) => {
+    if (level >= 2) appendLog('electron:manager', level >= 3 ? 'ERROR' : 'WARN', msg);
+  });
   managerWin.on('closed', () => {
     managerWin = null;
   });
 
-  void managerWin.loadFile(resolve(__dirname, '..', 'renderer', 'manager.html'));
+  if (DAEMON_URL) {
+    void managerWin.loadURL(`${DAEMON_URL}/ui/manager.html`);
+  } else {
+    void managerWin.loadFile(resolve(__dirname, '..', 'renderer', 'manager.html'));
+  }
 }
 
 function createTrayIcon(): void {
@@ -531,6 +551,7 @@ if (!singleLock) {
   });
 
   void app.whenReady().then(async () => {
+    appendLog('electron', 'INFO', `Electron ready (daemonUrl=${DAEMON_URL || 'none'})`);
     registerIpcHandlers();
     latestSnapshot = await daemonRequest<DaemonSnapshot>('/api/snapshot');
     createPetWindow(latestSnapshot);

@@ -277,11 +277,20 @@ export class SessionStateStore {
             waveUntil: null,
           });
         } else {
+          const toolName = payload.toolCall?.name ?? '';
+          const info = toolName
+            ? describeToolAction(toolName, payload.toolCall?.args)
+            : {
+                state: 'thinking' as PetState,
+                title: '整理结果',
+                detail: prev?.detail || '正在处理工具返回…',
+                needsWindowFocus: false,
+              };
           this.sessions.set(conversationId, {
             conversationId,
-            state: 'thinking',
-            title: '整理结果',
-            detail: prev?.detail || '正在处理工具返回…',
+            state: info.state === 'waiting' ? 'thinking' : info.state,
+            title: info.state === 'waiting' ? '整理结果' : info.title,
+            detail: info.state === 'waiting' ? '已收到答复，继续处理…' : info.detail,
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
             canReply: false,

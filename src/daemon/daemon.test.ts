@@ -45,6 +45,15 @@ test('daemon enforces token auth, processes hooks, serves ranged assets, and upd
     const health = await fetch(`${daemon.baseUrl}/health`);
     assert.equal(health.status, 200);
 
+    // Cross-site requests remain rejected
+    const crossSite = await fetch(`${daemon.baseUrl}/api/snapshot`, {
+      headers: {
+        'x-agy-pet-token': daemon.token,
+        'sec-fetch-site': 'cross-site',
+      },
+    });
+    assert.equal(crossSite.status, 403);
+
     // Snapshot rejects missing token
     const unauth = await fetch(`${daemon.baseUrl}/api/snapshot`);
     assert.equal(unauth.status, 403);

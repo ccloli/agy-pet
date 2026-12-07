@@ -1,9 +1,10 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, statSync, unlinkSync } from 'node:fs';
+import { createReadStream, existsSync, statSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { extname } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { loadConfig, saveConfig } from '../core/config.ts';
 import { fetchGalleryIndex, installGalleryPet } from '../core/gallery.ts';
+import { appendLog } from '../core/logger.ts';
 import {
   managedPetsDir,
   readJsonIfExists,
@@ -32,6 +33,10 @@ import { focusAntigravityWindow } from './window-focus.ts';
 const MAX_BODY_BYTES = 256 * 1024;
 
 const MIME_MAP: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
@@ -41,6 +46,17 @@ const MIME_MAP: Record<string, string> = {
   '.mov': 'video/quicktime',
   '.json': 'application/json; charset=utf-8',
 };
+
+const ALLOWED_UI_FILES = new Set([
+  'pet.html',
+  'pet.css',
+  'pet.js',
+  'pet.js.map',
+  'manager.html',
+  'manager.css',
+  'manager.js',
+  'manager.js.map',
+]);
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
   const payload = JSON.stringify(data);
@@ -217,6 +233,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       return;
     }
     if (req.headers['sec-fetch-site'] === 'cross-site') {
+      appendLog('daemon', 'WARN', `Rejected cross-site request: ${req.method} ${req.url}`, env);
       sendJson(res, 403, { ok: false, error: 'Cross-site requests rejected' });
       return;
     }
@@ -228,6 +245,31 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
     // Public loopback health probe
     if (pathname === '/health' && method === 'GET') {
       sendJson(res, 200, { ok: true, pid: process.pid, port: localPort });
+      return;
+    }
+
+    // Same-origin static renderer UI (allowlisted files only, no private data)
+    if (pathname.startsWith('/ui/') && method === 'GET') {
+      const fileName = pathname.slice('/ui/'.length);
+      if (!ALLOWED_UI_FILES.has(fileName)) {
+        sendJson(res, 404, { ok: false, error: 'UI file not found' });
+        return;
+      }
+      const uiFile = resolve(options.pluginRoot, 'dist', 'renderer', fileName);
+      if (!existsSync(uiFile)) {
+        sendJson(res, 404, { ok: false, error: 'UI bundle not built' });
+        return;
+      }
+      const ext = extname(fileName).toLowerCase();
+      res.writeHead(200, {
+        'content-type': MIME_MAP[ext] ?? 'application/octet-stream',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'x-frame-options': 'DENY',
+        'referrer-policy': 'no-referrer',
+        'cross-origin-resource-policy': 'same-origin',
+      });
+      createReadStream(uiFile).pipe(res);
       return;
     }
 
@@ -439,6 +481,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Internal error';
+      appendLog('daemon', 'ERROR', `${method} ${pathname} failed: ${msg}`, env);
       if (msg === 'INVALID_JSON') {
         sendJson(res, 400, { ok: false, error: 'Invalid JSON body' });
       } else if (msg === 'PAYLOAD_TOO_LARGE') {
@@ -459,6 +502,12 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 
   const addr = server.address();
   const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
+  appendLog(
+    'daemon',
+    'INFO',
+    `Listening on http://127.0.0.1:${port} (pluginRoot=${options.pluginRoot}, dataDir=${options.dataDir})`,
+    env,
+  );
 
   const rtFile = runtimeInfoPath(env);
   if (options.writeRuntimeFile !== false) {
