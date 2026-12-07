@@ -16,6 +16,7 @@ import {
 } from './config.ts';
 import {
   extractVirtualCursorTarget,
+  isSubagentTranscript,
   readFirstUserPromptTitle,
   readLatestTranscriptSummary,
   SessionStateStore,
@@ -285,6 +286,77 @@ test('SessionStateStore prioritizes waiting > error > done > working > review > 
   assert.equal(withLook.lookTarget?.y, 360);
   clock += 4_000;
   assert.equal(store.getDisplayState().lookTarget, null);
+});
+
+test('SessionStateStore filters out internal subagent conversations via transcript step 0 and ignoreConversation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pet-subagent-'));
+  try {
+    const mainTranscript = join(dir, 'main.jsonl');
+    const subTranscript = join(dir, 'sub.jsonl');
+    writeFileSync(
+      mainTranscript,
+      JSON.stringify({
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        content: '<USER_REQUEST>Hello</USER_REQUEST>',
+      }) + '\n',
+    );
+    writeFileSync(
+      subTranscript,
+      JSON.stringify({
+        step_index: 0,
+        source: 'SYSTEM',
+        type: 'SYSTEM_MESSAGE',
+        content: '<SYSTEM_MESSAGE>[Message] sender=main-id</SYSTEM_MESSAGE>',
+      }) + '\n',
+    );
+
+    assert.equal(isSubagentTranscript(mainTranscript), false);
+    assert.equal(isSubagentTranscript(subTranscript), true);
+
+    const store = new SessionStateStore();
+    assert.equal(
+      store.applyHook({
+        hookEventName: 'PreInvocation',
+        conversationId: 'main-1',
+        transcriptPath: mainTranscript,
+      }),
+      true,
+    );
+    assert.equal(
+      store.applyHook({
+        hookEventName: 'PreInvocation',
+        conversationId: 'sub-1',
+        transcriptPath: subTranscript,
+      }),
+      false,
+    );
+    assert.equal(store.isConversationIgnored('sub-1'), true);
+    assert.equal(store.getDisplayState().sessions.length, 1);
+    assert.equal(store.getDisplayState().sessions[0]?.conversationId, 'main-1');
+
+    // Async metadata-based ignore removes a subagent bubble that arrived before transcript existed
+    assert.equal(
+      store.applyHook({
+        hookEventName: 'SessionStart',
+        conversationId: 'sub-late',
+      }),
+      true,
+    );
+    assert.equal(store.getDisplayState().sessions.length, 2);
+    assert.equal(store.ignoreConversation('sub-late'), true);
+    assert.equal(store.getDisplayState().sessions.length, 1);
+    assert.equal(
+      store.applyHook({
+        hookEventName: 'Stop',
+        conversationId: 'sub-late',
+      }),
+      false,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('pet-registry discovers Codex v2 + dsh-pet packs, imports zip/spritesheet, and enforces read-only boundaries', () => {

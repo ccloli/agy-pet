@@ -18,9 +18,19 @@ const MAX_REPLY_CHARS = 4_000;
 const MAX_BODY_BYTES = 32 * 1024;
 
 interface GetConversationResponse {
+  id?: string;
+  metadata?: {
+    parentConversationId?: string;
+    rootConversationId?: string;
+  };
   annotations?: { title?: string };
   state?: { summary?: string };
   conversation?: {
+    id?: string;
+    metadata?: {
+      parentConversationId?: string;
+      rootConversationId?: string;
+    };
     annotations?: { title?: string };
     state?: { summary?: string };
   };
@@ -31,6 +41,8 @@ async function fetchConversationInfo(conversationId: string): Promise<{
   title?: string;
   authoritative?: boolean;
   summary?: string;
+  isSubagent?: boolean;
+  parentConversationId?: string;
   error?: string;
   status?: number;
 }> {
@@ -59,6 +71,9 @@ async function fetchConversationInfo(conversationId: string): Promise<{
     }
     const data = (await resp.json()) as GetConversationResponse;
     const conv = data.conversation ?? data;
+    const parentId = (conv.metadata?.parentConversationId ?? '').trim();
+    const rootId = (conv.metadata?.rootConversationId ?? '').trim();
+    const isSubagent = Boolean(parentId || (rootId && rootId !== conversationId));
     const annotationsTitle = (conv.annotations?.title ?? '').replace(/\s+/g, ' ').trim();
     const summary = (conv.state?.summary ?? '').replace(/\s+/g, ' ').trim();
     return {
@@ -66,6 +81,8 @@ async function fetchConversationInfo(conversationId: string): Promise<{
       title: annotationsTitle || summary,
       authoritative: annotationsTitle.length > 0,
       summary,
+      isSubagent,
+      ...(parentId ? { parentConversationId: parentId } : {}),
     };
   } catch (err) {
     return {

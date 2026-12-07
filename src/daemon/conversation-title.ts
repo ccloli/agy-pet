@@ -2,9 +2,19 @@ import { appendLog } from '../core/logger.ts';
 import { fetchConversationTitleViaBridge } from './reply-client.ts';
 
 interface GetConversationResponse {
+  id?: string;
+  metadata?: {
+    parentConversationId?: string;
+    rootConversationId?: string;
+  };
   annotations?: { title?: string };
   state?: { summary?: string };
   conversation?: {
+    id?: string;
+    metadata?: {
+      parentConversationId?: string;
+      rootConversationId?: string;
+    };
     annotations?: { title?: string };
     state?: { summary?: string };
   };
@@ -13,6 +23,7 @@ interface GetConversationResponse {
 interface CacheItem {
   title: string;
   authoritative: boolean;
+  isSubagent: boolean;
   fetchedAt: number;
 }
 
@@ -52,9 +63,13 @@ export class ConversationTitleResolver {
     return { title: item.title, authoritative: item.authoritative };
   }
 
+  isKnownSubagent(conversationId: string): boolean {
+    return this.cache.get(conversationId)?.isSubagent === true;
+  }
+
   private async fetchDirect(
     conversationId: string,
-  ): Promise<{ title: string; authoritative: boolean } | null> {
+  ): Promise<{ title: string; authoritative: boolean; isSubagent: boolean } | null> {
     if (!this.lsAddress || !this.csrfToken) return null;
     const url = `http://${this.lsAddress}/product.v1.ConversationService/GetConversation`;
     try {
@@ -71,29 +86,36 @@ export class ConversationTitleResolver {
       if (!resp.ok) return null;
       const data = (await resp.json()) as GetConversationResponse;
       const conv = data.conversation ?? data;
+      const parentId = (conv.metadata?.parentConversationId ?? '').trim();
+      const rootId = (conv.metadata?.rootConversationId ?? '').trim();
+      const isSubagent = Boolean(parentId || (rootId && rootId !== conversationId));
       const annotationsTitle = (conv.annotations?.title ?? '').trim();
       const summary = (conv.state?.summary ?? '').trim();
       const title = cleanTitle(annotationsTitle || summary);
-      if (!title) return null;
-      return { title, authoritative: annotationsTitle.length > 0 };
+      if (!title && !isSubagent) return null;
+      return { title, authoritative: annotationsTitle.length > 0, isSubagent };
     } catch {
       return null;
     }
   }
 
   /**
-   * Triggers a non-blocking lookup of the conversation's sidebar title via Antigravity's
-   * documented ConversationService/GetConversation API (either directly or through the
-   * reply-bridge Sidecar). Invokes `onResolved` when a title is found or updated.
+   * Triggers a non-blocking lookup of the conversation's sidebar title & subagent metadata via
+   * Antigravity's ConversationService/GetConversation API (directly or through reply-bridge).
    */
   resolveAsync(
     conversationId: string,
     onResolved: (title: string, authoritative: boolean) => void,
+    onSubagent?: () => void,
   ): void {
     if (!conversationId || conversationId === 'default') return;
 
     const existing = this.cache.get(conversationId);
     if (existing) {
+      if (existing.isSubagent) {
+        onSubagent?.();
+        return;
+      }
       const ttl = existing.authoritative ? AUTHORITATIVE_TTL_MS : FALLBACK_TTL_MS;
       if (Date.now() - existing.fetchedAt < ttl) {
         return;
@@ -122,6 +144,23 @@ export class ConversationTitleResolver {
         return;
       }
 
+      if (resolved.isSubagent) {
+        this.cache.set(conversationId, {
+          title: '',
+          authoritative: true,
+          isSubagent: true,
+          fetchedAt: Date.now(),
+        });
+        appendLog(
+          'title',
+          'INFO',
+          `Detected subagent conversation via ${source}; suppressing bubble: ${conversationId}`,
+          this.env,
+        );
+        onSubagent?.();
+        return;
+      }
+
       const title = cleanTitle(resolved.title);
       if (!title) return;
       const prev = this.cache.get(conversationId);
@@ -132,6 +171,7 @@ export class ConversationTitleResolver {
       this.cache.set(conversationId, {
         title,
         authoritative: resolved.authoritative,
+        isSubagent: false,
         fetchedAt: Date.now(),
       });
       if (!prev || prev.title !== title || prev.authoritative !== resolved.authoritative) {

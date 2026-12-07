@@ -340,16 +340,32 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         const payload = await readJsonBody<HookPayload>(req);
         const convId = payload.conversationId?.trim();
         if (convId && convId !== 'default') {
+          if (titleResolver.isKnownSubagent(convId)) {
+            if (store.ignoreConversation(convId)) broadcastSnapshot();
+            sendJson(res, 200, { ok: true, changed: false, ignored: true });
+            return;
+          }
           const cached = titleResolver.getCached(convId);
           if (cached) store.setConversationTitle(convId, cached.title, cached.authoritative);
-          titleResolver.resolveAsync(convId, (title, authoritative) => {
-            if (store.setConversationTitle(convId, title, authoritative)) {
-              broadcastSnapshot();
-            }
-          });
         }
         const changed = store.applyHook(payload);
         if (changed) broadcastSnapshot();
+        if (convId && convId !== 'default' && !store.isConversationIgnored(convId)) {
+          titleResolver.resolveAsync(
+            convId,
+            (title, authoritative) => {
+              if (store.isConversationIgnored(convId)) return;
+              if (store.setConversationTitle(convId, title, authoritative)) {
+                broadcastSnapshot();
+              }
+            },
+            () => {
+              if (store.ignoreConversation(convId)) {
+                broadcastSnapshot();
+              }
+            },
+          );
+        }
         sendJson(res, 200, { ok: true, changed });
         return;
       }

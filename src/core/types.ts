@@ -95,6 +95,8 @@ export interface HookToolCall {
 export interface HookPayload {
   hookEventName?: string;
   conversationId?: string;
+  parentConversationId?: string;
+  isSubagent?: boolean;
   workspacePaths?: string[];
   transcriptPath?: string;
   artifactDirectoryPath?: string;

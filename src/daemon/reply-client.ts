@@ -22,7 +22,7 @@ export async function probeReplyBridge(
 export async function fetchConversationTitleViaBridge(
   conversationId: string,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<{ title: string; authoritative: boolean } | null> {
+): Promise<{ title: string; authoritative: boolean; isSubagent: boolean } | null> {
   const info = readJsonIfExists<ReplyBridgeInfo>(replyBridgeInfoPath(env));
   if (!info || typeof info.port !== 'number' || typeof info.token !== 'string') {
     return null;
@@ -40,10 +40,12 @@ export async function fetchConversationTitleViaBridge(
       ok?: boolean;
       title?: string;
       authoritative?: boolean;
+      isSubagent?: boolean;
     };
+    const isSubagent = Boolean(body.isSubagent);
     const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!body.ok || !title) return null;
-    return { title, authoritative: Boolean(body.authoritative) };
+    if (!body.ok || (!title && !isSubagent)) return null;
+    return { title, authoritative: Boolean(body.authoritative), isSubagent };
   } catch {
     return null;
   }

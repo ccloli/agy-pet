@@ -197,6 +197,28 @@ function cleanMarkdownToPlainText(markdown: string, max = 140): string {
 }
 
 /**
+ * Detects whether a transcript belongs to an internal Antigravity subagent rather than
+ * a user-initiated conversation (main chat or side chat). Subagent transcripts always
+ * begin at step 0 with a SYSTEM / SYSTEM_MESSAGE dispatch from a parent agent, whereas
+ * user conversations begin with USER_EXPLICIT / USER_INPUT.
+ */
+export function isSubagentTranscript(transcriptPath?: string): boolean {
+  if (!transcriptPath) return false;
+  try {
+    const raw = readFileSync(transcriptPath, 'utf8');
+    const firstLine = raw.split(/\r?\n/, 1)[0]?.trim();
+    if (!firstLine) return false;
+    const parsed = JSON.parse(firstLine) as Record<string, unknown>;
+    const source = typeof parsed.source === 'string' ? parsed.source.toUpperCase() : '';
+    const entryType = typeof parsed.type === 'string' ? parsed.type.toUpperCase() : '';
+    const stepIndex = typeof parsed.step_index === 'number' ? parsed.step_index : 0;
+    return stepIndex === 0 && source === 'SYSTEM' && entryType === 'SYSTEM_MESSAGE';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Reads the first user request from Antigravity's JSONL transcript as an immediate
  * fallback conversation title before ConversationService returns the official title.
  */
@@ -298,6 +320,7 @@ export class SessionStateStore {
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly authoritativeTitles = new Map<string, string>();
   private readonly fallbackTitles = new Map<string, string>();
+  private readonly ignoredConversations = new Set<string>();
   private bubbleDurationMs: number;
   private autoHideDoneBubble: boolean;
   private readonly now: () => number;
@@ -329,6 +352,27 @@ export class SessionStateStore {
 
   getVersion(): number {
     return this.version;
+  }
+
+  /**
+   * Permanently ignores an internal subagent conversation and removes any existing bubble for it.
+   * Returns true if a visible session entry was removed.
+   */
+  ignoreConversation(conversationId: string): boolean {
+    const id = conversationId.trim();
+    if (!id || id === 'default') return false;
+    this.ignoredConversations.add(id);
+    this.authoritativeTitles.delete(id);
+    this.fallbackTitles.delete(id);
+    if (this.sessions.delete(id)) {
+      this.version += 1;
+      return true;
+    }
+    return false;
+  }
+
+  isConversationIgnored(conversationId: string): boolean {
+    return this.ignoredConversations.has(conversationId.trim());
   }
 
   /**
@@ -386,6 +430,18 @@ export class SessionStateStore {
   applyHook(payload: HookPayload): boolean {
     const event = payload.hookEventName ?? '';
     const conversationId = payload.conversationId?.trim() || 'default';
+    if (conversationId !== 'default') {
+      if (this.ignoredConversations.has(conversationId)) {
+        return false;
+      }
+      const hasParent =
+        payload.isSubagent === true ||
+        (typeof payload.parentConversationId === 'string' &&
+          payload.parentConversationId.trim() !== '');
+      if (hasParent || isSubagentTranscript(payload.transcriptPath)) {
+        return this.ignoreConversation(conversationId);
+      }
+    }
     const workspaceName = extractWorkspaceName(payload);
     const ts = this.now();
     const prev = this.sessions.get(conversationId);
