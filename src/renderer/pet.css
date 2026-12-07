@@ -177,18 +177,6 @@ body {
   line-height: 1.2;
 }
 
-.bubble-workspace {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--chip-bg);
-  color: var(--text-primary);
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .bubble-close {
   margin-left: auto;
   border: none;
@@ -260,6 +248,14 @@ body {
 
 .pet-stage.dragging {
   cursor: grabbing;
+}
+
+.pet-canvas[hidden],
+.pet-video-stack[hidden],
+.empty-badge[hidden],
+.reply-form[hidden],
+.reply-error[hidden] {
+  display: none;
 }
 
 .pet-canvas {

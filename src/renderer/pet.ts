@@ -6,7 +6,6 @@ const shellEl = document.getElementById('pet-shell') as HTMLElement;
 const bubbleEl = document.getElementById('bubble') as HTMLElement;
 const bubbleHeaderEl = document.getElementById('bubble-clickable') as HTMLElement;
 const bubbleTitleEl = document.getElementById('bubble-title') as HTMLElement;
-const bubbleWorkspaceEl = document.getElementById('bubble-workspace') as HTMLElement;
 const bubbleDetailEl = document.getElementById('bubble-detail') as HTMLElement;
 const bubbleCloseEl = document.getElementById('bubble-close') as HTMLButtonElement;
 const replyFormEl = document.getElementById('reply-form') as HTMLFormElement;
@@ -30,6 +29,8 @@ let currentPet: PetRecord | null = null;
 // Codex spritesheet animation state
 let spriteImg: HTMLImageElement | null = null;
 let loadedSpriteKey = '';
+let spriteRowFrames: number[][] = [];
+let lastActiveRow = -1;
 let frameIndex = 0;
 let lastFrameTs = 0;
 let clickWaveUntil = 0;
@@ -95,6 +96,62 @@ function computeCodexLookCell(angleRad: number): { row: number; col: number } {
   };
 }
 
+/**
+ * Scans each row of a loaded Codex spritesheet once to find non-empty cells,
+ * preventing transparent blank gaps on rows that contain fewer than 8 frames.
+ */
+function detectPopulatedRowFrames(
+  img: HTMLImageElement,
+  columns: number,
+  rows: number,
+  cellWidth: number,
+  cellHeight: number,
+): number[][] {
+  const result: number[][] = [];
+  const probe = document.createElement('canvas');
+  probe.width = cellWidth;
+  probe.height = cellHeight;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  if (!pctx) {
+    for (let r = 0; r < rows; r += 1) {
+      result.push(Array.from({ length: columns }, (_, c) => c));
+    }
+    return result;
+  }
+
+  for (let r = 0; r < rows; r += 1) {
+    const populated: number[] = [];
+    for (let c = 0; c < columns; c += 1) {
+      pctx.clearRect(0, 0, cellWidth, cellHeight);
+      pctx.drawImage(
+        img,
+        c * cellWidth,
+        r * cellHeight,
+        cellWidth,
+        cellHeight,
+        0,
+        0,
+        cellWidth,
+        cellHeight,
+      );
+      const data = pctx.getImageData(0, 0, cellWidth, cellHeight).data;
+      let nonTransparent = 0;
+      // Stride 16 bytes (every 4th pixel) for sub-5ms scan across full atlas
+      for (let i = 3; i < data.length; i += 16) {
+        if ((data[i] ?? 0) > 16) {
+          nonTransparent += 1;
+          if (nonTransparent >= 32) break;
+        }
+      }
+      if (nonTransparent >= 32) {
+        populated.push(c);
+      }
+    }
+    result.push(populated);
+  }
+  return result;
+}
+
 function renderCodexFrame(ts: number): void {
   if (!currentPet?.codex || !spriteImg || !spriteImg.complete || spriteImg.naturalWidth === 0) {
     return;
@@ -103,15 +160,8 @@ function renderCodexFrame(ts: number): void {
   const state: PetState = snapshot?.display.state ?? 'idle';
   const isWaving = Boolean(snapshot?.display.waving) || ts < clickWaveUntil;
 
-  // Step frames at 8 fps (125ms per frame)
-  const fpsInterval = state === 'working' || state === 'done' ? 105 : 135;
-  if (ts - lastFrameTs >= fpsInterval) {
-    frameIndex = (frameIndex + 1) % meta.columns;
-    lastFrameTs = ts;
-  }
-
   let row = isWaving ? 3 : CODEX_ROW_BY_STATE[state];
-  let col = frameIndex;
+  let lookCol: number | null = null;
 
   // Codex v2: 16-direction cursor look-tracking when idle and cursor is nearby
   if (
@@ -124,8 +174,40 @@ function renderCodexFrame(ts: number): void {
     lastCursor.distance < 480
   ) {
     const look = computeCodexLookCell(lastCursor.angleRad);
-    row = look.row;
-    col = look.col;
+    const lookRowFrames = spriteRowFrames[look.row];
+    if (!lookRowFrames || lookRowFrames.includes(look.col)) {
+      row = look.row;
+      lookCol = look.col;
+    }
+  }
+
+  let col: number;
+  if (lookCol !== null) {
+    col = lookCol;
+  } else {
+    let activeCols = spriteRowFrames[row];
+    if (!activeCols || activeCols.length === 0) {
+      // Fallback to idle row (0) if target state row has no frames
+      row = 0;
+      activeCols = spriteRowFrames[0];
+    }
+    const cols =
+      activeCols && activeCols.length > 0
+        ? activeCols
+        : Array.from({ length: meta.columns }, (_, i) => i);
+
+    if (row !== lastActiveRow) {
+      lastActiveRow = row;
+      frameIndex = 0;
+      lastFrameTs = ts;
+    } else {
+      const fpsInterval = state === 'working' || state === 'done' ? 105 : 135;
+      if (ts - lastFrameTs >= fpsInterval) {
+        frameIndex = (frameIndex + 1) % cols.length;
+        lastFrameTs = ts;
+      }
+    }
+    col = cols[frameIndex % cols.length] ?? 0;
   }
 
   if (canvasEl.width !== meta.cellWidth || canvasEl.height !== meta.cellHeight) {
@@ -232,8 +314,22 @@ function syncPetAsset(snap: DaemonSnapshot): void {
     const key = `${nextPet.id}:${nextPet.codex.spritesheetFile}`;
     if (key !== loadedSpriteKey) {
       loadedSpriteKey = key;
+      spriteRowFrames = [];
+      lastActiveRow = -1;
+      frameIndex = 0;
+      const meta = nextPet.codex;
       const img = new Image();
-      img.src = assetUrl(nextPet.id, nextPet.codex.spritesheetFile);
+      img.onload = () => {
+        if (loadedSpriteKey !== key) return;
+        spriteRowFrames = detectPopulatedRowFrames(
+          img,
+          meta.columns,
+          meta.rows,
+          meta.cellWidth,
+          meta.cellHeight,
+        );
+      };
+      img.src = assetUrl(nextPet.id, meta.spritesheetFile);
       spriteImg = img;
     }
     return;
@@ -268,13 +364,6 @@ function syncBubble(snap: DaemonSnapshot): void {
 
   bubbleTitleEl.textContent = display.title;
   bubbleDetailEl.textContent = display.detail;
-
-  if (display.workspaceName) {
-    bubbleWorkspaceEl.textContent = display.workspaceName;
-    bubbleWorkspaceEl.hidden = false;
-  } else {
-    bubbleWorkspaceEl.hidden = true;
-  }
 
   const showReply =
     replyBridgeAvailable &&

@@ -148,7 +148,9 @@ body {
   margin: 0 auto;
 }
 
-.panel[hidden] {
+.panel[hidden],
+.empty-state[hidden],
+.toast[hidden] {
   display: none;
 }
 

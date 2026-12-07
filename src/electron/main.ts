@@ -231,12 +231,18 @@ function refreshTrayMenu(): void {
 
 function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const prevScale = latestSnapshot?.config.scale;
+  const prevAlwaysOnTop = latestSnapshot?.config.alwaysOnTop;
   latestSnapshot = snap;
   refreshTrayMenu();
 
   if (!petWin || petWin.isDestroyed()) return;
 
-  petWin.setAlwaysOnTop(snap.config.alwaysOnTop, 'floating');
+  if (prevAlwaysOnTop !== snap.config.alwaysOnTop) {
+    petWin.setAlwaysOnTop(
+      snap.config.alwaysOnTop,
+      process.platform === 'darwin' ? 'floating' : 'screen-saver',
+    );
+  }
   if (snap.config.visible) {
     if (!petWin.isVisible()) petWin.showInactive();
   } else if (petWin.isVisible()) {
@@ -333,26 +339,32 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
     y: pos.y,
     width,
     height,
+    useContentSize: true,
     transparent: true,
     frame: false,
+    thickFrame: false,
+    roundedCorners: false,
     hasShadow: false,
     resizable: false,
-    maximizable: false,
-    minimizable: false,
-    fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: initial?.config.alwaysOnTop ?? true,
-    backgroundColor: '#00000000',
+    focusable: true,
     show: false,
     webPreferences: {
       preload: resolve(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
 
-  petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (initial?.config.alwaysOnTop !== false) {
+    petWin.setAlwaysOnTop(true, process.platform === 'darwin' ? 'floating' : 'screen-saver');
+  }
+  if (process.platform !== 'win32') {
+    petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
   petWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   petWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
     appendLog('electron', 'ERROR', `petWin did-fail-load (${code}): ${desc} [${url}]`);
