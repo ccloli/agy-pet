@@ -13,34 +13,13 @@
   </head>
   <body>
     <main class="pet-shell" id="pet-shell">
-      <section class="bubble" id="bubble" hidden aria-live="polite">
-        <div class="bubble-header" id="bubble-clickable" title="点击切回 Antigravity 窗口">
-          <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-          <span class="bubble-title" id="bubble-title"></span>
-          <button
-            type="button"
-            class="bubble-close"
-            id="bubble-close"
-            aria-label="关闭提醒气泡"
-            title="关闭气泡"
-          >
-            ×
-          </button>
-        </div>
-        <p class="bubble-detail" id="bubble-detail" title="点击切回 Antigravity 窗口"></p>
-        <button type="button" class="reply-overlay-btn" id="reply-trigger" hidden>回复</button>
-        <form class="reply-form" id="reply-form" hidden>
-          <input
-            type="text"
-            class="reply-input"
-            id="reply-input"
-            placeholder="输入回复，回车发送，Esc 取消…"
-            autocomplete="off"
-            aria-label="回复当前 Antigravity 会话"
-          />
-        </form>
-        <p class="reply-error" id="reply-error" hidden></p>
-      </section>
+      <section
+        class="bubble-stack"
+        id="bubble-stack"
+        hidden
+        aria-label="Antigravity 会话状态气泡"
+        aria-live="polite"
+      ></section>
 
       <div
         class="pet-stage"

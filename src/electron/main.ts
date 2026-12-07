@@ -29,6 +29,7 @@ app.setPath('userData', userDataDir);
 
 const BASE_WIN_W = 300;
 const BASE_WIN_H = 380;
+const EXTRA_STACK_ROW_H = 34;
 
 let petWin: BrowserWindow | null = null;
 let managerWin: BrowserWindow | null = null;
@@ -37,12 +38,21 @@ let latestSnapshot: DaemonSnapshot | null = null;
 let sseAbort: AbortController | null = null;
 let cursorTimer: ReturnType<typeof setInterval> | null = null;
 let isQuitting = false;
+let currentExtraStackHeight = 0;
 
-function petWindowDimensions(scale: number): { width: number; height: number } {
+function computeExtraStackHeight(snap: DaemonSnapshot | null): number {
+  if (!snap?.config.showBubble) return 0;
+  const visibleCount = snap.display.sessions.filter(
+    (s) => Boolean(s.title || s.detail) && (s.state !== 'idle' || s.waving),
+  ).length;
+  return visibleCount > 1 ? Math.min(visibleCount - 1, 4) * EXTRA_STACK_ROW_H : 0;
+}
+
+function petWindowDimensions(scale: number, extraHeight = 0): { width: number; height: number } {
   const s = Math.min(2, Math.max(0.5, scale || 1));
   return {
     width: Math.max(280, Math.round(BASE_WIN_W * Math.max(0.95, s))),
-    height: Math.max(340, Math.round(BASE_WIN_H * Math.max(0.9, s))),
+    height: Math.max(340, Math.round(BASE_WIN_H * Math.max(0.9, s))) + extraHeight,
   };
 }
 
@@ -260,10 +270,15 @@ function applySnapshotToWindows(snap: DaemonSnapshot): void {
     petWin.hide();
   }
 
-  if (prevScale !== undefined && Math.abs(prevScale - snap.config.scale) > 0.01) {
-    const { width, height } = petWindowDimensions(snap.config.scale);
+  const nextExtraHeight = computeExtraStackHeight(snap);
+  const scaleChanged = prevScale !== undefined && Math.abs(prevScale - snap.config.scale) > 0.01;
+  const stackHeightChanged = nextExtraHeight !== currentExtraStackHeight;
+
+  if (scaleChanged || stackHeightChanged) {
+    currentExtraStackHeight = nextExtraHeight;
+    const { width, height } = petWindowDimensions(snap.config.scale, nextExtraHeight);
     const bounds = petWin.getBounds();
-    // Anchor bottom-center so pet stays grounded while resizing
+    // Anchor bottom-center so pet stays grounded while resizing or stacking bubbles upward
     const nextX = Math.round(bounds.x + (bounds.width - width) / 2);
     const nextY = Math.round(bounds.y + (bounds.height - height));
     const clamped = clampWindowPosition({ x: nextX, y: nextY }, width, height);
@@ -342,8 +357,12 @@ function startDaemonSseLoop(): void {
 
 function createPetWindow(initial: DaemonSnapshot | null): void {
   const scale = initial?.config.scale ?? 1;
-  const { width, height } = petWindowDimensions(scale);
-  const pos = clampWindowPosition(initial?.config.position ?? null, width, height);
+  currentExtraStackHeight = computeExtraStackHeight(initial);
+  const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
+  const initialPos = initial?.config.position
+    ? { x: initial.config.position.x, y: initial.config.position.y - currentExtraStackHeight }
+    : null;
+  const pos = clampWindowPosition(initialPos, width, height);
 
   petWin = new BrowserWindow({
     x: pos.x,
@@ -538,11 +557,13 @@ function registerIpcHandlers(): void {
     if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
       petWin.setPosition(clamped.x, clamped.y, false);
     }
+    // Normalize saved y to base window height so multi-session headroom never drifts saved position
+    const savedPos = { x: clamped.x, y: clamped.y + currentExtraStackHeight };
     await daemonRequest('/api/config', {
       method: 'PATCH',
-      body: JSON.stringify({ position: clamped }),
+      body: JSON.stringify({ position: savedPos }),
     });
-    return clamped;
+    return savedPos;
   });
 
   ipcMain.on('agy:show-context-menu', () => {

@@ -208,7 +208,7 @@ test('SessionStateStore prioritizes waiting > error > done > working > review > 
   assert.equal(store.getDisplayState().state, 'thinking');
   assert.equal(store.getDisplayState().workspaceName, 'demo-app');
 
-  // Second session calls ask_question -> waiting wins priority
+  // Second session calls ask_question -> waiting wins priority, both sessions stay visible in stack
   clock += 500;
   store.applyHook({
     hookEventName: 'PreToolUse',
@@ -220,6 +220,9 @@ test('SessionStateStore prioritizes waiting > error > done > working > review > 
   assert.equal(waiting.conversationId, 'c2');
   assert.equal(waiting.needsWindowFocus, true);
   assert.match(waiting.detail, /Pick a database/);
+  assert.equal(waiting.sessions.length, 2);
+  assert.equal(waiting.sessions[0]?.conversationId, 'c2');
+  assert.equal(waiting.sessions[1]?.conversationId, 'c1');
 
   // c2 finishes normally -> done beats c1 thinking
   clock += 500;

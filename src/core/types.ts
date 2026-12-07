@@ -116,6 +116,18 @@ export interface SessionEntry {
   lookTarget: LookTarget | null;
 }
 
+export interface SessionBubbleItem {
+  conversationId: string;
+  state: PetState;
+  waving: boolean;
+  title: string;
+  detail: string;
+  workspaceName: string;
+  needsWindowFocus: boolean;
+  canReply: boolean;
+  updatedAt: number;
+}
+
 export interface DisplayState {
   state: PetState;
   waving: boolean;
@@ -128,6 +140,7 @@ export interface DisplayState {
   activeSessionCount: number;
   updatedAt: number;
   lookTarget: LookTarget | null;
+  sessions: SessionBubbleItem[];
 }
 
 export interface DaemonSnapshot {

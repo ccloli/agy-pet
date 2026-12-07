@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  interpolate-size: allow-keywords;
 
   --bubble-bg-light: rgba(255, 255, 255, 0.94);
   --bubble-bg-dark: rgba(24, 28, 38, 0.94);
@@ -87,62 +88,131 @@ body {
   gap: 8px;
 }
 
-.bubble {
-  position: relative;
+.bubble-stack {
   width: 100%;
   max-width: 276px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: var(--bubble-bg);
-  border: 1px solid var(--bubble-border);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
-  color: var(--text-primary);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: center;
   opacity: 1;
   translate: 0 0;
   transition:
     display,
     opacity ease-out,
     translate ease-out;
-  transition-duration: 0.22s;
+  transition-duration: 0.2s;
   transition-behavior: allow-discrete;
 }
 
 @starting-style {
-  .bubble {
+  .bubble-stack {
     opacity: 0;
     translate: 0 8px;
   }
 }
 
-.bubble[hidden] {
+.bubble-stack[hidden] {
   display: none;
   opacity: 0;
   translate: 0 8px;
 }
 
+.bubble-card {
+  position: relative;
+  width: 100%;
+  border-radius: 14px;
+  background: var(--bubble-bg);
+  border: 1px solid var(--bubble-border);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+  color: var(--text-primary);
+  z-index: 2;
+  transition:
+    width 0.2s ease,
+    opacity 0.2s ease,
+    translate 0.16s ease,
+    margin-top 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.bubble-card:not([open]) {
+  width: 94%;
+  opacity: 0.92;
+  z-index: 1;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+
+.bubble-card:not([open]):hover {
+  width: 98%;
+  opacity: 1;
+  translate: 0 -2px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.bubble-card:not([open]) + .bubble-card {
+  margin-top: -6px;
+}
+
+.bubble-card[open] + .bubble-card {
+  margin-top: 6px;
+}
+
+.bubble-card::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.bubble-card:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bubble-card::details-content {
+    transition:
+      block-size 0.22s ease-out,
+      content-visibility 0.22s ease-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .bubble {
+  .bubble-stack,
+  .bubble-card {
     translate: none;
     transition-duration: 0.08s;
   }
   @starting-style {
-    .bubble {
+    .bubble-stack {
       translate: none;
     }
   }
-  .bubble[hidden] {
+  .bubble-stack[hidden] {
+    translate: none;
+  }
+  .bubble-card:not([open]):hover {
     translate: none;
   }
 }
 
 .bubble-header {
+  list-style: none;
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 9px 10px 8px 12px;
   cursor: pointer;
+}
+
+.bubble-header::-webkit-details-marker {
+  display: none;
+}
+
+.bubble-card:not([open]):not(:last-child) > .bubble-header {
+  padding: 7px 10px 12px 12px;
+}
+
+.bubble-card:not([open]):last-child > .bubble-header {
+  padding: 7px 10px 7px 12px;
 }
 
 .status-dot {
@@ -153,22 +223,22 @@ body {
   background: var(--state-idle);
 }
 
-.bubble[data-state='thinking'] .status-dot {
+.bubble-card[data-state='thinking'] .status-dot {
   background: var(--state-thinking);
 }
-.bubble[data-state='working'] .status-dot {
+.bubble-card[data-state='working'] .status-dot {
   background: var(--state-working);
 }
-.bubble[data-state='review'] .status-dot {
+.bubble-card[data-state='review'] .status-dot {
   background: var(--state-review);
 }
-.bubble[data-state='waiting'] .status-dot {
+.bubble-card[data-state='waiting'] .status-dot {
   background: var(--state-waiting);
 }
-.bubble[data-state='done'] .status-dot {
+.bubble-card[data-state='done'] .status-dot {
   background: var(--state-done);
 }
-.bubble[data-state='error'] .status-dot {
+.bubble-card[data-state='error'] .status-dot {
   background: var(--state-error);
 }
 
@@ -185,6 +255,7 @@ body {
 
 .bubble-close {
   margin-left: auto;
+  flex: none;
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -202,6 +273,14 @@ body {
 .bubble-close:hover {
   background: var(--chip-bg);
   color: var(--text-primary);
+}
+
+.bubble-body {
+  position: relative;
+  padding: 0 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .bubble-detail {
@@ -240,8 +319,8 @@ body {
     filter 0.12s ease;
 }
 
-.bubble:hover .reply-overlay-btn:not([hidden]),
-.bubble:focus-within .reply-overlay-btn:not([hidden]) {
+.bubble-card[open]:hover .reply-overlay-btn:not([hidden]),
+.bubble-card[open]:focus-within .reply-overlay-btn:not([hidden]) {
   opacity: 1;
   pointer-events: auto;
   translate: 0 0;

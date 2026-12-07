@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import type { DisplayState, HookPayload, LookTarget, PetState, SessionEntry } from './types.ts';
+import type {
+  DisplayState,
+  HookPayload,
+  LookTarget,
+  PetState,
+  SessionBubbleItem,
+  SessionEntry,
+} from './types.ts';
 
 export const STATE_PRIORITY: Record<PetState, number> = {
   waiting: 60,
@@ -606,16 +613,12 @@ export class SessionStateStore {
   }
 
   /**
-   * Dismisses the currently displayed terminal/greeting bubble manually.
+   * Dismisses a specific session bubble manually (terminal, greeting, or active).
    */
   dismissBubble(conversationId?: string | null): boolean {
-    if (conversationId) {
-      const entry = this.sessions.get(conversationId);
-      if (entry && (entry.state === 'done' || entry.state === 'error' || entry.state === 'idle')) {
-        this.sessions.delete(conversationId);
-        this.version += 1;
-        return true;
-      }
+    if (conversationId && this.sessions.delete(conversationId)) {
+      this.version += 1;
+      return true;
     }
     return false;
   }
@@ -623,18 +626,12 @@ export class SessionStateStore {
   getDisplayState(): DisplayState {
     this.prune();
     const ts = this.now();
-    let best: SessionEntry | null = null;
-    for (const entry of this.sessions.values()) {
-      if (!best) {
-        best = entry;
-        continue;
-      }
-      const pEntry = STATE_PRIORITY[entry.state];
-      const pBest = STATE_PRIORITY[best.state];
-      if (pEntry > pBest || (pEntry === pBest && entry.updatedAt > best.updatedAt)) {
-        best = entry;
-      }
-    }
+    const ordered = [...this.sessions.values()].sort((a, b) => {
+      const diff = STATE_PRIORITY[b.state] - STATE_PRIORITY[a.state];
+      if (diff !== 0) return diff;
+      return b.updatedAt - a.updatedAt;
+    });
+    const best = ordered[0] ?? null;
 
     if (!best) {
       return {
@@ -649,8 +646,21 @@ export class SessionStateStore {
         activeSessionCount: 0,
         updatedAt: ts,
         lookTarget: null,
+        sessions: [],
       };
     }
+
+    const sessions: SessionBubbleItem[] = ordered.slice(0, 5).map((entry) => ({
+      conversationId: entry.conversationId,
+      state: entry.state,
+      waving: entry.waveUntil !== null && ts < entry.waveUntil,
+      title: entry.title,
+      detail: entry.detail,
+      workspaceName: entry.workspaceName,
+      needsWindowFocus: entry.needsWindowFocus,
+      canReply: entry.canReply,
+      updatedAt: entry.updatedAt,
+    }));
 
     return {
       state: best.state,
@@ -664,6 +674,7 @@ export class SessionStateStore {
       activeSessionCount: this.sessions.size,
       updatedAt: best.updatedAt,
       lookTarget: best.lookTarget && ts < best.lookTarget.until ? best.lookTarget : null,
+      sessions,
     };
   }
 }

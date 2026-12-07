@@ -1,17 +1,9 @@
 import './bridge-types.ts';
-import type { DaemonSnapshot, PetRecord, PetState } from '../core/types.ts';
+import type { DaemonSnapshot, PetRecord, PetState, SessionBubbleItem } from '../core/types.ts';
 import type { CursorVector } from '../electron/preload.ts';
 
 const shellEl = document.getElementById('pet-shell') as HTMLElement;
-const bubbleEl = document.getElementById('bubble') as HTMLElement;
-const bubbleHeaderEl = document.getElementById('bubble-clickable') as HTMLElement;
-const bubbleTitleEl = document.getElementById('bubble-title') as HTMLElement;
-const bubbleDetailEl = document.getElementById('bubble-detail') as HTMLElement;
-const bubbleCloseEl = document.getElementById('bubble-close') as HTMLButtonElement;
-const replyTriggerEl = document.getElementById('reply-trigger') as HTMLButtonElement;
-const replyFormEl = document.getElementById('reply-form') as HTMLFormElement;
-const replyInputEl = document.getElementById('reply-input') as HTMLInputElement;
-const replyErrorEl = document.getElementById('reply-error') as HTMLElement;
+const bubbleStackEl = document.getElementById('bubble-stack') as HTMLElement;
 
 const stageEl = document.getElementById('pet-stage') as HTMLElement;
 const canvasEl = document.getElementById('pet-canvas') as HTMLCanvasElement;
@@ -27,10 +19,26 @@ let platform: NodeJS.Platform = 'win32';
 let snapshot: DaemonSnapshot | null = null;
 let currentPet: PetRecord | null = null;
 
-// Bubble interactive reply state
-let replyOpen = false;
-let bubbleHovered = false;
-let replyConversationId: string | null = null;
+interface BubbleCardRefs {
+  conversationId: string;
+  detailsEl: HTMLDetailsElement;
+  summaryEl: HTMLElement;
+  titleEl: HTMLElement;
+  closeBtn: HTMLButtonElement;
+  detailEl: HTMLParagraphElement;
+  replyTriggerBtn: HTMLButtonElement;
+  replyFormEl: HTMLFormElement;
+  replyInputEl: HTMLInputElement;
+  replyErrorEl: HTMLParagraphElement;
+  lastItem: SessionBubbleItem;
+}
+
+// Multi-session bubble stack interactive state
+const bubbleCards = new Map<string, BubbleCardRefs>();
+let stackHovered = false;
+let userPinnedConvId: string | null = null;
+let replyOpenConvId: string | null = null;
+let syncingStack = false;
 
 // Codex spritesheet animation state
 let spriteImg: HTMLImageElement | null = null;
@@ -372,53 +380,300 @@ function syncPetAsset(snap: DaemonSnapshot): void {
   }
 }
 
-function syncBubble(snap: DaemonSnapshot): void {
-  const { display, config } = snap;
-  const hasMessage = Boolean(display.title || display.detail);
-  const daemonWantsBubble =
-    config.showBubble && hasMessage && (display.state !== 'idle' || display.waving);
-
-  // Keep bubble pinned while user is actively hovering or composing a reply
-  if (!daemonWantsBubble && (replyOpen || (bubbleHovered && !bubbleEl.hidden))) {
-    return;
+function closeReplyForCard(convId: string): void {
+  const refs = bubbleCards.get(convId);
+  if (replyOpenConvId === convId) {
+    replyOpenConvId = null;
   }
+  if (!refs) return;
+  refs.replyFormEl.hidden = true;
+  refs.replyErrorEl.hidden = true;
+  refs.replyErrorEl.textContent = '';
+  const canShowReply =
+    refs.lastItem.canReply && Boolean(refs.conversationId) && refs.conversationId !== 'default';
+  refs.replyTriggerBtn.hidden = !canShowReply;
+}
 
-  bubbleEl.dataset.state = display.state;
-  bubbleEl.hidden = !daemonWantsBubble;
-  if (!daemonWantsBubble) {
-    replyOpen = false;
-    replyConversationId = null;
-    replyTriggerEl.hidden = true;
-    replyFormEl.hidden = true;
+function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
+  const convId = item.conversationId;
+  const detailsEl = document.createElement('details');
+  detailsEl.className = 'bubble-card';
+  detailsEl.name = 'pet-bubble-stack';
+  detailsEl.dataset.convId = convId;
+
+  const summaryEl = document.createElement('summary');
+  summaryEl.className = 'bubble-header';
+
+  const statusDot = document.createElement('span');
+  statusDot.className = 'status-dot';
+  statusDot.setAttribute('aria-hidden', 'true');
+
+  const titleEl = document.createElement('span');
+  titleEl.className = 'bubble-title';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'bubble-close';
+  closeBtn.setAttribute('aria-label', '关闭提醒气泡');
+  closeBtn.title = '关闭气泡';
+  closeBtn.textContent = '×';
+
+  summaryEl.append(statusDot, titleEl, closeBtn);
+
+  const bodyEl = document.createElement('div');
+  bodyEl.className = 'bubble-body';
+
+  const detailEl = document.createElement('p');
+  detailEl.className = 'bubble-detail';
+  detailEl.title = '点击切回 Antigravity 窗口';
+
+  const replyTriggerBtn = document.createElement('button');
+  replyTriggerBtn.type = 'button';
+  replyTriggerBtn.className = 'reply-overlay-btn';
+  replyTriggerBtn.hidden = true;
+  replyTriggerBtn.textContent = '回复';
+
+  const replyFormEl = document.createElement('form');
+  replyFormEl.className = 'reply-form';
+  replyFormEl.hidden = true;
+
+  const replyInputEl = document.createElement('input');
+  replyInputEl.type = 'text';
+  replyInputEl.className = 'reply-input';
+  replyInputEl.placeholder = '输入回复，回车发送，Esc 取消…';
+  replyInputEl.autocomplete = 'off';
+  replyInputEl.setAttribute('aria-label', '回复该 Antigravity 会话');
+  replyFormEl.appendChild(replyInputEl);
+
+  const replyErrorEl = document.createElement('p');
+  replyErrorEl.className = 'reply-error';
+  replyErrorEl.hidden = true;
+
+  bodyEl.append(detailEl, replyTriggerBtn, replyFormEl, replyErrorEl);
+  detailsEl.append(summaryEl, bodyEl);
+
+  const refs: BubbleCardRefs = {
+    conversationId: convId,
+    detailsEl,
+    summaryEl,
+    titleEl,
+    closeBtn,
+    detailEl,
+    replyTriggerBtn,
+    replyFormEl,
+    replyInputEl,
+    replyErrorEl,
+    lastItem: item,
+  };
+
+  // Clicking an already-open card header focuses Antigravity instead of collapsing all cards;
+  // clicking a collapsed card header natively expands it via exclusive <details name>.
+  summaryEl.addEventListener('click', (e) => {
+    if (e.target === closeBtn || closeBtn.contains(e.target as Node)) return;
+    if (detailsEl.open) {
+      e.preventDefault();
+      void postApi('/api/focus-host');
+    } else {
+      userPinnedConvId = convId;
+      if (replyOpenConvId && replyOpenConvId !== convId) {
+        closeReplyForCard(replyOpenConvId);
+      }
+    }
+  });
+
+  detailsEl.addEventListener('toggle', () => {
+    summaryEl.title = detailsEl.open ? '点击切回 Antigravity 窗口' : '点击展开该会话状态';
+    if (!syncingStack && detailsEl.open) {
+      userPinnedConvId = convId;
+      if (replyOpenConvId && replyOpenConvId !== convId) {
+        closeReplyForCard(replyOpenConvId);
+      }
+    }
+  });
+
+  detailEl.addEventListener('click', () => {
+    void postApi('/api/focus-host');
+  });
+
+  closeBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (replyOpenConvId === convId) replyOpenConvId = null;
+    if (userPinnedConvId === convId) userPinnedConvId = null;
+    detailsEl.remove();
+    bubbleCards.delete(convId);
+    if (bubbleCards.size === 0) {
+      stackHovered = false;
+      bubbleStackEl.hidden = true;
+    } else {
+      // Ensure at least one remaining card stays expanded
+      const remaining = [...bubbleCards.values()];
+      if (!remaining.some((c) => c.detailsEl.open)) {
+        const last = remaining[remaining.length - 1];
+        if (last) last.detailsEl.open = true;
+      }
+    }
+    void postApi('/api/dismiss', { conversationId: convId });
+  });
+
+  replyTriggerBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (replyOpenConvId && replyOpenConvId !== convId) {
+      closeReplyForCard(replyOpenConvId);
+    }
+    replyOpenConvId = convId;
+    userPinnedConvId = convId;
+    detailsEl.open = true;
+    replyTriggerBtn.hidden = true;
+    replyFormEl.hidden = false;
     replyErrorEl.hidden = true;
     replyErrorEl.textContent = '';
+    replyInputEl.focus();
+  });
+
+  replyInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeReplyForCard(convId);
+      if (snapshot) syncBubble(snapshot);
+    }
+  });
+
+  replyFormEl.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = replyInputEl.value.trim();
+    if (!text) return;
+    replyInputEl.disabled = true;
+    replyErrorEl.hidden = true;
+    try {
+      const res = await postApi('/api/reply', {
+        conversationId: convId,
+        text,
+      });
+      if (res.ok) {
+        replyInputEl.value = '';
+        closeReplyForCard(convId);
+        if (snapshot) syncBubble(snapshot);
+      } else {
+        replyErrorEl.textContent = typeof res.error === 'string' ? res.error : '发送失败';
+        replyErrorEl.hidden = false;
+      }
+    } catch {
+      replyErrorEl.textContent = '发送失败，请检查 reply-bridge 状态';
+      replyErrorEl.hidden = false;
+    } finally {
+      replyInputEl.disabled = false;
+    }
+  });
+
+  return refs;
+}
+
+function updateBubbleCard(refs: BubbleCardRefs, item: SessionBubbleItem, isOpen: boolean): void {
+  refs.lastItem = item;
+  refs.detailsEl.dataset.state = item.state;
+  const resolvedTitle = item.title || '对话';
+  refs.titleEl.textContent = resolvedTitle;
+  refs.titleEl.title = resolvedTitle;
+  refs.detailEl.textContent = item.detail;
+
+  if (refs.detailsEl.open !== isOpen) {
+    refs.detailsEl.open = isOpen;
+  }
+  refs.summaryEl.title = refs.detailsEl.open ? '点击切回 Antigravity 窗口' : '点击展开该会话状态';
+
+  const isReplyingHere = replyOpenConvId === refs.conversationId;
+  const canShowReply =
+    item.canReply && Boolean(refs.conversationId) && refs.conversationId !== 'default';
+
+  if (isReplyingHere) {
+    refs.replyTriggerBtn.hidden = true;
+    refs.replyFormEl.hidden = false;
+  } else {
+    refs.replyFormEl.hidden = true;
+    refs.replyTriggerBtn.hidden = !canShowReply;
+    if (!canShowReply) {
+      refs.replyErrorEl.hidden = true;
+      refs.replyErrorEl.textContent = '';
+    }
+  }
+}
+
+function syncBubble(snap: DaemonSnapshot): void {
+  const { display, config } = snap;
+  const incoming = config.showBubble
+    ? display.sessions.filter(
+        (s) => Boolean(s.title || s.detail) && (s.state !== 'idle' || s.waving),
+      )
+    : [];
+
+  // Build effective session list, keeping actively-replied or hovered cards alive until mouse leaves
+  const effective: SessionBubbleItem[] = [...incoming];
+  if (replyOpenConvId && !effective.some((s) => s.conversationId === replyOpenConvId)) {
+    const pinned = bubbleCards.get(replyOpenConvId);
+    if (pinned) effective.unshift(pinned.lastItem);
+  }
+  if (stackHovered && config.showBubble) {
+    for (const [id, refs] of bubbleCards) {
+      if (!effective.some((s) => s.conversationId === id)) {
+        effective.push(refs.lastItem);
+      }
+    }
+  }
+
+  if (effective.length === 0) {
+    replyOpenConvId = null;
+    userPinnedConvId = null;
+    bubbleCards.clear();
+    bubbleStackEl.replaceChildren();
+    bubbleStackEl.hidden = true;
     return;
   }
 
-  const resolvedTitle = display.title || '对话';
-  bubbleTitleEl.textContent = resolvedTitle;
-  bubbleTitleEl.title = resolvedTitle;
-  bubbleDetailEl.textContent = display.detail;
-
-  const canShowReply =
-    display.canReply && Boolean(display.conversationId) && display.conversationId !== 'default';
-
-  if (canShowReply) {
-    replyConversationId = display.conversationId;
-  } else if (!replyOpen) {
-    replyConversationId = null;
+  if (userPinnedConvId && !effective.some((s) => s.conversationId === userPinnedConvId)) {
+    userPinnedConvId = null;
   }
 
-  if (replyOpen && replyConversationId) {
-    replyTriggerEl.hidden = true;
-    replyFormEl.hidden = false;
-  } else {
-    replyFormEl.hidden = true;
-    replyTriggerEl.hidden = !canShowReply;
-    if (!canShowReply) {
-      replyErrorEl.hidden = true;
-      replyErrorEl.textContent = '';
+  const desiredOpenId = replyOpenConvId ?? userPinnedConvId ?? effective[0]?.conversationId ?? null;
+
+  // Render lowest-priority sessions stacked on top, highest-priority session at bottom right above pet
+  const visualOrder = [...effective].reverse();
+  const keepIds = new Set(visualOrder.map((s) => s.conversationId));
+
+  syncingStack = true;
+  try {
+    // Remove expired cards (unless hovering and user is inspecting them)
+    for (const [id, refs] of bubbleCards) {
+      if (!keepIds.has(id)) {
+        refs.detailsEl.remove();
+        bubbleCards.delete(id);
+      }
     }
+
+    // Create missing cards and update all in-place
+    for (const item of visualOrder) {
+      let refs = bubbleCards.get(item.conversationId);
+      if (!refs) {
+        refs = createBubbleCard(item);
+        bubbleCards.set(item.conversationId, refs);
+        bubbleStackEl.appendChild(refs.detailsEl);
+      }
+      updateBubbleCard(refs, item, item.conversationId === desiredOpenId);
+    }
+
+    // Reorder DOM nodes only when no reply input is open so typing focus is never disrupted
+    if (!replyOpenConvId) {
+      for (let i = 0; i < visualOrder.length; i += 1) {
+        const expected = bubbleCards.get(visualOrder[i]!.conversationId)?.detailsEl;
+        if (expected && bubbleStackEl.children[i] !== expected) {
+          bubbleStackEl.insertBefore(expected, bubbleStackEl.children[i] ?? null);
+        }
+      }
+    }
+    bubbleStackEl.hidden = false;
+  } finally {
+    syncingStack = false;
   }
 }
 
@@ -555,83 +810,14 @@ stageEl.addEventListener('contextmenu', (e) => {
   window.agyPetBridge.showContextMenu();
 });
 
-bubbleHeaderEl.addEventListener('click', (e) => {
-  if (e.target === bubbleCloseEl) return;
-  void postApi('/api/focus-host');
+bubbleStackEl.addEventListener('pointerenter', () => {
+  stackHovered = true;
 });
 
-bubbleDetailEl.addEventListener('click', () => {
-  void postApi('/api/focus-host');
-});
-
-bubbleEl.addEventListener('pointerenter', () => {
-  bubbleHovered = true;
-});
-
-bubbleEl.addEventListener('pointerleave', () => {
-  bubbleHovered = false;
-  if (!replyOpen && snapshot) {
+bubbleStackEl.addEventListener('pointerleave', () => {
+  stackHovered = false;
+  if (!replyOpenConvId && snapshot) {
     syncBubble(snapshot);
-  }
-});
-
-bubbleCloseEl.addEventListener('click', (e) => {
-  e.stopPropagation();
-  replyOpen = false;
-  bubbleHovered = false;
-  replyFormEl.hidden = true;
-  replyTriggerEl.hidden = true;
-  bubbleEl.hidden = true;
-  void postApi('/api/dismiss', { conversationId: snapshot?.display.conversationId });
-});
-
-replyTriggerEl.addEventListener('click', (e) => {
-  e.stopPropagation();
-  replyOpen = true;
-  replyTriggerEl.hidden = true;
-  replyFormEl.hidden = false;
-  replyErrorEl.hidden = true;
-  replyErrorEl.textContent = '';
-  replyInputEl.focus();
-});
-
-replyInputEl.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    replyOpen = false;
-    replyFormEl.hidden = true;
-    replyErrorEl.hidden = true;
-    replyErrorEl.textContent = '';
-    if (snapshot) syncBubble(snapshot);
-  }
-});
-
-replyFormEl.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const text = replyInputEl.value.trim();
-  if (!text) return;
-  const targetConvId = replyConversationId || snapshot?.display.conversationId;
-  replyInputEl.disabled = true;
-  replyErrorEl.hidden = true;
-  try {
-    const res = await postApi('/api/reply', {
-      conversationId: targetConvId,
-      text,
-    });
-    if (res.ok) {
-      replyInputEl.value = '';
-      replyOpen = false;
-      replyFormEl.hidden = true;
-      if (snapshot) syncBubble(snapshot);
-    } else {
-      replyErrorEl.textContent = typeof res.error === 'string' ? res.error : '发送失败';
-      replyErrorEl.hidden = false;
-    }
-  } catch {
-    replyErrorEl.textContent = '发送失败，请检查 reply-bridge 状态';
-    replyErrorEl.hidden = false;
-  } finally {
-    replyInputEl.disabled = false;
   }
 });
 
