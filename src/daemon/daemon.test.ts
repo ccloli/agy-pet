@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startDaemonServer } from './server.ts';
+
+function makeMinimalPng(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  return buf;
+}
+
+test('daemon enforces token auth, processes hooks, serves ranged assets, and updates config', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-daemon-'));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AGY_PET_HOME: join(sandbox, 'home'),
+    CODEX_HOME: join(sandbox, 'codex'),
+    DSH_HOME: join(sandbox, 'dsh'),
+  };
+
+  // Seed one managed pet
+  const petDir = join(sandbox, 'data', 'pets', 'mini-fox');
+  mkdirSync(petDir, { recursive: true });
+  writeFileSync(
+    join(petDir, 'pet.json'),
+    JSON.stringify({ id: 'mini-fox', displayName: 'Mini Fox', spriteVersionNumber: 1 }),
+  );
+  writeFileSync(join(petDir, 'spritesheet.png'), makeMinimalPng(1536, 1872));
+
+  const daemon = await startDaemonServer({
+    pluginRoot: join(sandbox, 'plugin'),
+    dataDir: join(sandbox, 'data'),
+    env,
+  });
+
+  try {
+    // Health endpoint works without token
+    const health = await fetch(`${daemon.baseUrl}/health`);
+    assert.equal(health.status, 200);
+
+    // Snapshot rejects missing token
+    const unauth = await fetch(`${daemon.baseUrl}/api/snapshot`);
+    assert.equal(unauth.status, 403);
+
+    // Snapshot works with token
+    const snapResp = await fetch(`${daemon.baseUrl}/api/snapshot`, {
+      headers: { 'x-agy-pet-token': daemon.token },
+    });
+    assert.equal(snapResp.status, 200);
+    const snap = (await snapResp.json()) as {
+      pets: Array<{ id: string }>;
+      display: { state: string };
+    };
+    assert.equal(snap.pets.length, 1);
+    assert.equal(snap.pets[0]!.id, 'managed:mini-fox');
+    assert.equal(snap.display.state, 'idle');
+
+    // Asset streaming supports HTTP Range
+    const assetUrl = `${daemon.baseUrl}/assets/pet/${encodeURIComponent('managed:mini-fox')}/spritesheet.png?token=${encodeURIComponent(daemon.token)}`;
+    const ranged = await fetch(assetUrl, { headers: { Range: 'bytes=0-7' } });
+    assert.equal(ranged.status, 206);
+    assert.equal((await ranged.arrayBuffer()).byteLength, 8);
+
+    // Hook ingestion transitions state
+    const hookResp = await fetch(`${daemon.baseUrl}/api/hook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-agy-pet-token': daemon.token,
+      },
+      body: JSON.stringify({
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-1',
+        toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } },
+      }),
+    });
+    assert.equal(hookResp.status, 200);
+    assert.equal(daemon.getSnapshot().display.state, 'working');
+
+    // Hook reporter CLI integrates via runtime.json and always prints {}
+    const reporterScript = resolve('src/hook-reporter.ts');
+    const child = execFile(
+      process.execPath,
+      ['--experimental-strip-types', reporterScript],
+      { env },
+    );
+    child.stdin?.end(
+      JSON.stringify({
+        hookEventName: 'Stop',
+        conversationId: 'conv-1',
+        terminationReason: 'NO_TOOL_CALL',
+      }),
+    );
+    const stdout = await new Promise<string>((resOut, rejOut) => {
+      let out = '';
+      child.stdout?.on('data', (d) => (out += String(d)));
+      child.once('error', rejOut);
+      child.once('exit', () => resOut(out));
+    });
+    assert.equal(stdout.trim(), '{}');
+    assert.equal(daemon.getSnapshot().display.state, 'done');
+
+    // Config PATCH works
+    const patchResp = await fetch(`${daemon.baseUrl}/api/config`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'x-agy-pet-token': daemon.token,
+      },
+      body: JSON.stringify({ scale: 1.25, showBubble: false }),
+    });
+    assert.equal(patchResp.status, 200);
+    assert.equal(daemon.getSnapshot().config.scale, 1.25);
+    assert.equal(daemon.getSnapshot().config.showBubble, false);
+  } finally {
+    await daemon.close();
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});

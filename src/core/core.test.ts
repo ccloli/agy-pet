@@ -224,7 +224,10 @@ test('gallery fetches index and installs pet into managed dir', async () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      return new Response(fakePng, { status: 200, headers: { 'content-type': 'image/png' } });
+      return new Response(new Uint8Array(fakePng), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
     };
 
     const list = await fetchGalleryIndex(

@@ -1,0 +1,527 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream, statSync, unlinkSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { extname } from 'node:path';
+import { loadConfig, saveConfig } from '../core/config.ts';
+import { fetchGalleryIndex, installGalleryPet } from '../core/gallery.ts';
+import {
+  managedPetsDir,
+  readJsonIfExists,
+  runtimeInfoPath,
+  writePrivateJson,
+} from '../core/paths.ts';
+import {
+  deleteManagedPet,
+  discoverAllPets,
+  importPetFromPath,
+  resolveActivePet,
+  resolvePetAssetFile,
+} from '../core/pet-registry.ts';
+import { SessionStateStore } from '../core/state-machine.ts';
+import type {
+  AppConfig,
+  DaemonSnapshot,
+  GalleryEntry,
+  HookPayload,
+  PetRecord,
+  RuntimeInfo,
+} from '../core/types.ts';
+import { probeReplyBridge, sendReplyViaBridge } from './reply-client.ts';
+import { focusAntigravityWindow } from './window-focus.ts';
+
+const MAX_BODY_BYTES = 256 * 1024;
+
+const MIME_MAP: Record<string, string> = {
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  const payload = JSON.stringify(data);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+  });
+  res.end(payload);
+}
+
+function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.once('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) {
+        resolve({} as T);
+        return;
+      }
+      try {
+        resolve(JSON.parse(text) as T);
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.once('error', reject);
+  });
+}
+
+function serveFileWithRange(req: IncomingMessage, res: ServerResponse, filePath: string): void {
+  const stat = statSync(filePath);
+  const ext = extname(filePath).toLowerCase();
+  const contentType = MIME_MAP[ext] ?? 'application/octet-stream';
+  const rangeHeader = req.headers.range;
+
+  if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+    const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+    const start = startStr ? Number.parseInt(startStr, 10) : 0;
+    const end = endStr ? Math.min(Number.parseInt(endStr, 10), stat.size - 1) : stat.size - 1;
+    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stat.size) {
+      res.writeHead(416, { 'content-range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      'content-type': contentType,
+      'accept-ranges': 'bytes',
+      'content-range': `bytes ${start}-${end}/${stat.size}`,
+      'content-length': end - start + 1,
+      'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+    });
+    createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, {
+    'content-type': contentType,
+    'accept-ranges': 'bytes',
+    'content-length': stat.size,
+    'cache-control': 'no-cache',
+    'x-content-type-options': 'nosniff',
+  });
+  createReadStream(filePath).pipe(res);
+}
+
+export interface DaemonServerOptions {
+  pluginRoot: string;
+  dataDir: string;
+  port?: number;
+  writeRuntimeFile?: boolean;
+  env?: NodeJS.ProcessEnv;
+  onShutdownRequest?: () => void;
+}
+
+export interface DaemonHandle {
+  port: number;
+  token: string;
+  baseUrl: string;
+  getSnapshot(): DaemonSnapshot;
+  broadcastAction(action: { type: string; payload?: unknown }): void;
+  close(): Promise<void>;
+}
+
+export async function startDaemonServer(options: DaemonServerOptions): Promise<DaemonHandle> {
+  const env = options.env ?? process.env;
+  const token = randomBytes(32).toString('base64url');
+  const tokenBuf = Buffer.from(token);
+
+  let config: AppConfig = loadConfig(options.dataDir);
+  const store = new SessionStateStore({ bubbleDurationMs: config.bubbleDurationMs });
+  let pets: PetRecord[] = discoverAllPets({
+    pluginRoot: options.pluginRoot,
+    dataDir: options.dataDir,
+    config,
+    env,
+  });
+  // Normalize activePetId to first available pet if unset or stale
+  const initialActive = resolveActivePet(pets, config.activePetId);
+  if (initialActive && initialActive.id !== config.activePetId) {
+    config = saveConfig(options.dataDir, { activePetId: initialActive.id });
+  }
+
+  let replyBridgeAvailable = (await probeReplyBridge(env)) !== null;
+  let snapshotVersion = 1;
+  const sseClients = new Set<ServerResponse>();
+
+  const buildSnapshot = (): DaemonSnapshot => ({
+    version: snapshotVersion,
+    display: store.getDisplayState(),
+    config,
+    pets,
+    replyBridgeAvailable,
+    dataDir: options.dataDir,
+    petsDir: managedPetsDir(options.dataDir),
+  });
+
+  const emitSse = (eventName: string, data: unknown): void => {
+    const chunk = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of sseClients) {
+      if (client.writableEnded) {
+        sseClients.delete(client);
+        continue;
+      }
+      client.write(chunk);
+    }
+  };
+
+  const broadcastSnapshot = (): void => {
+    snapshotVersion += 1;
+    emitSse('snapshot', buildSnapshot());
+  };
+
+  const rescanPets = (): PetRecord[] => {
+    pets = discoverAllPets({
+      pluginRoot: options.pluginRoot,
+      dataDir: options.dataDir,
+      config,
+      env,
+    });
+    const active = resolveActivePet(pets, config.activePetId);
+    const nextActiveId = active?.id ?? '';
+    if (nextActiveId !== config.activePetId) {
+      config = saveConfig(options.dataDir, { activePetId: nextActiveId });
+    }
+    return pets;
+  };
+
+  const checkToken = (req: IncomingMessage, url: URL): boolean => {
+    const headerVal = req.headers['x-agy-pet-token'];
+    const supplied =
+      typeof headerVal === 'string'
+        ? headerVal
+        : (url.searchParams.get('token') ?? '');
+    if (supplied.length !== token.length) return false;
+    return timingSafeEqual(Buffer.from(supplied), tokenBuf);
+  };
+
+  const server: Server = createServer(async (req, res) => {
+    const localPort = req.socket.localPort;
+    const host = req.headers.host;
+    if (!localPort || (host !== `127.0.0.1:${localPort}` && host !== `localhost:${localPort}`)) {
+      sendJson(res, 403, { ok: false, error: 'Loopback host only' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      sendJson(res, 403, { ok: false, error: 'Cross-site requests rejected' });
+      return;
+    }
+
+    const url = new URL(req.url ?? '/', `http://127.0.0.1:${localPort}`);
+    const pathname = url.pathname;
+    const method = req.method ?? 'GET';
+
+    // Public loopback health probe
+    if (pathname === '/health' && method === 'GET') {
+      sendJson(res, 200, { ok: true, pid: process.pid, port: localPort });
+      return;
+    }
+
+    // All other routes require the per-instance token
+    if (!checkToken(req, url)) {
+      sendJson(res, 403, { ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    try {
+      // Static pet asset serving (with Range support for <video>)
+      if (pathname.startsWith('/assets/pet/') && method === 'GET') {
+        const rest = pathname.slice('/assets/pet/'.length);
+        const slash = rest.indexOf('/');
+        if (slash <= 0) {
+          sendJson(res, 400, { ok: false, error: 'Invalid asset URL' });
+          return;
+        }
+        const petId = decodeURIComponent(rest.slice(0, slash));
+        const relPath = decodeURIComponent(rest.slice(slash + 1));
+        const pet = pets.find((p) => p.id === petId);
+        if (!pet) {
+          sendJson(res, 404, { ok: false, error: 'Pet not found' });
+          return;
+        }
+        const file = resolvePetAssetFile(pet, relPath);
+        if (!file) {
+          sendJson(res, 404, { ok: false, error: 'Asset not found' });
+          return;
+        }
+        serveFileWithRange(req, res, file);
+        return;
+      }
+
+      if (pathname === '/api/snapshot' && method === 'GET') {
+        sendJson(res, 200, buildSnapshot());
+        return;
+      }
+
+      if (pathname === '/api/events' && method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-content-type-options': 'nosniff',
+        });
+        res.write(`event: snapshot\ndata: ${JSON.stringify(buildSnapshot())}\n\n`);
+        sseClients.add(res);
+        req.once('close', () => {
+          sseClients.delete(res);
+        });
+        return;
+      }
+
+      if (pathname === '/api/hook' && method === 'POST') {
+        const payload = await readJsonBody<HookPayload>(req);
+        const changed = store.applyHook(payload);
+        if (changed) broadcastSnapshot();
+        sendJson(res, 200, { ok: true, changed });
+        return;
+      }
+
+      if (pathname === '/api/dismiss' && method === 'POST') {
+        const body = await readJsonBody<{ conversationId?: string }>(req);
+        if (store.dismissBubble(body.conversationId)) {
+          broadcastSnapshot();
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/pets' && method === 'GET') {
+        sendJson(res, 200, { ok: true, pets, activePetId: config.activePetId });
+        return;
+      }
+
+      if (pathname === '/api/pets/rescan' && method === 'POST') {
+        rescanPets();
+        broadcastSnapshot();
+        sendJson(res, 200, { ok: true, pets });
+        return;
+      }
+
+      if (pathname === '/api/pets/select' && method === 'POST') {
+        const body = await readJsonBody<{ petId?: string }>(req);
+        const id = (body.petId ?? '').trim();
+        const found = pets.find((p) => p.id === id || p.slug === id);
+        if (!found) {
+          sendJson(res, 404, { ok: false, error: `未找到宠物: ${id}` });
+          return;
+        }
+        config = saveConfig(options.dataDir, { activePetId: found.id });
+        broadcastSnapshot();
+        sendJson(res, 200, { ok: true, pet: found });
+        return;
+      }
+
+      if (pathname === '/api/pets/import' && method === 'POST') {
+        const body = await readJsonBody<{ path?: string; activate?: boolean }>(req);
+        if (!body.path || typeof body.path !== 'string') {
+          sendJson(res, 400, { ok: false, error: '缺少导入路径' });
+          return;
+        }
+        const imported = importPetFromPath(options.dataDir, body.path);
+        rescanPets();
+        if (body.activate !== false) {
+          config = saveConfig(options.dataDir, { activePetId: imported.id });
+        }
+        broadcastSnapshot();
+        sendJson(res, 200, { ok: true, pet: imported });
+        return;
+      }
+
+      if (pathname.startsWith('/api/pets/') && method === 'DELETE') {
+        const petId = decodeURIComponent(pathname.slice('/api/pets/'.length));
+        const target = pets.find((p) => p.id === petId);
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: '宠物不存在' });
+          return;
+        }
+        deleteManagedPet(options.dataDir, target);
+        rescanPets();
+        broadcastSnapshot();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/gallery' && method === 'GET') {
+        const query = url.searchParams.get('q') ?? '';
+        const items = await fetchGalleryIndex(config.galleryIndexUrl, pets, query);
+        sendJson(res, 200, { ok: true, items });
+        return;
+      }
+
+      if (pathname === '/api/gallery/install' && method === 'POST') {
+        const body = await readJsonBody<{ entry?: GalleryEntry; activate?: boolean }>(req);
+        if (!body.entry || !body.entry.id || !body.entry.spritesheetUrl) {
+          sendJson(res, 400, { ok: false, error: '缺少画廊宠物信息' });
+          return;
+        }
+        const installed = await installGalleryPet(options.dataDir, body.entry);
+        rescanPets();
+        if (body.activate !== false) {
+          config = saveConfig(options.dataDir, { activePetId: installed.id });
+        }
+        broadcastSnapshot();
+        sendJson(res, 200, { ok: true, pet: installed });
+        return;
+      }
+
+      if (pathname === '/api/config' && method === 'GET') {
+        sendJson(res, 200, { ok: true, config });
+        return;
+      }
+
+      if (pathname === '/api/config' && method === 'PATCH') {
+        const patch = await readJsonBody<Partial<AppConfig>>(req);
+        const discoveryChanged =
+          patch.discoverCodexDir !== undefined ||
+          patch.discoverDshDir !== undefined ||
+          patch.customDshPaths !== undefined;
+        config = saveConfig(options.dataDir, patch);
+        store.setBubbleDurationMs(config.bubbleDurationMs);
+        if (discoveryChanged) rescanPets();
+        broadcastSnapshot();
+        sendJson(res, 200, { ok: true, config });
+        return;
+      }
+
+      if (pathname === '/api/focus-host' && method === 'POST') {
+        const result = await focusAntigravityWindow();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/reply' && method === 'POST') {
+        const body = await readJsonBody<{ conversationId?: string; text?: string }>(req);
+        const text = (body.text ?? '').trim();
+        const convId = (body.conversationId ?? store.getDisplayState().conversationId ?? '').trim();
+        if (!text) {
+          sendJson(res, 400, { ok: false, error: '回复内容不能为空' });
+          return;
+        }
+        if (!convId || convId === 'default') {
+          sendJson(res, 400, { ok: false, error: '当前没有可回复的会话 ID' });
+          return;
+        }
+        const result = await sendReplyViaBridge(convId, text, env);
+        if (result.ok) {
+          store.markReplied(convId, text);
+          broadcastSnapshot();
+        }
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/ui/open-manager' && method === 'POST') {
+        emitSse('action', { type: 'open-manager' });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/shutdown' && method === 'POST') {
+        sendJson(res, 200, { ok: true });
+        queueMicrotask(() => options.onShutdownRequest?.());
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'Not found' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Internal error';
+      if (msg === 'INVALID_JSON') {
+        sendJson(res, 400, { ok: false, error: 'Invalid JSON body' });
+      } else if (msg === 'PAYLOAD_TOO_LARGE') {
+        sendJson(res, 413, { ok: false, error: 'Request body too large' });
+      } else {
+        sendJson(res, 400, { ok: false, error: msg });
+      }
+    }
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(options.port ?? 0, '127.0.0.1', () => {
+      server.off('error', rejectListen);
+      resolveListen();
+    });
+  });
+
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr !== null ? addr.port : 0;
+
+  const rtFile = runtimeInfoPath(env);
+  if (options.writeRuntimeFile !== false) {
+    const info: RuntimeInfo = {
+      pid: process.pid,
+      port,
+      token,
+      dataDir: options.dataDir,
+      pluginRoot: options.pluginRoot,
+      startedAt: new Date().toISOString(),
+    };
+    writePrivateJson(rtFile, info);
+  }
+
+  // Periodic timer: prune expired terminal states & poll reply-bridge availability every 5s
+  let ticks = 0;
+  const timer = setInterval(() => {
+    ticks += 1;
+    const dirty = store.prune();
+    if (ticks % 5 === 0) {
+      void probeReplyBridge(env).then((bridge) => {
+        const nextAvail = bridge !== null;
+        if (nextAvail !== replyBridgeAvailable) {
+          replyBridgeAvailable = nextAvail;
+          broadcastSnapshot();
+        }
+      });
+    }
+    if (dirty) broadcastSnapshot();
+  }, 1_000);
+  timer.unref();
+
+  let closed = false;
+  return {
+    port,
+    token,
+    baseUrl: `http://127.0.0.1:${port}`,
+    getSnapshot: buildSnapshot,
+    broadcastAction(action) {
+      emitSse('action', action);
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      for (const client of sseClients) {
+        client.end();
+      }
+      sseClients.clear();
+      if (options.writeRuntimeFile !== false) {
+        const current = readJsonIfExists<RuntimeInfo>(rtFile);
+        if (current?.pid === process.pid && current.token === token) {
+          try {
+            unlinkSync(rtFile);
+          } catch {
+            // ignore
+          }
+        }
+      }
+      server.closeAllConnections();
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    },
+  };
+}
