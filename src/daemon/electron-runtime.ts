@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { agyPetHomeDir, dshHomeDir } from '../core/paths.ts';
 
-const DEFAULT_ELECTRON_VERSION = '35.1.5';
+const DEFAULT_ELECTRON_VERSION = '43.9.1';
 const DEFAULT_MIRROR = 'https://npmmirror.com/mirrors/electron/';
 
 function electronRelPath(platform: NodeJS.Platform = process.platform): string {

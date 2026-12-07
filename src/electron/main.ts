@@ -380,6 +380,12 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
     }
   });
 
+  petWin.on('blur', () => {
+    if (process.platform === 'win32' && petWin && !petWin.isDestroyed()) {
+      petWin.setBackgroundColor('#00000000');
+    }
+  });
+
   petWin.on('closed', () => {
     petWin = null;
   });

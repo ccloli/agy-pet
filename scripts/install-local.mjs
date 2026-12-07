@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,10 +28,18 @@ for (const dir of RUNTIME_DIRS) {
 
 if (existsSync(ELECTRON_SRC)) {
   const exe = process.platform === 'win32' ? 'electron.exe' : 'electron';
-  if (!existsSync(join(ELECTRON_CACHE, exe))) {
+  const srcVer = existsSync(join(ELECTRON_SRC, 'version'))
+    ? readFileSync(join(ELECTRON_SRC, 'version'), 'utf8').trim()
+    : '';
+  const dstVer = existsSync(join(ELECTRON_CACHE, 'version'))
+    ? readFileSync(join(ELECTRON_CACHE, 'version'), 'utf8').trim()
+    : '';
+  const needsSync = !existsSync(join(ELECTRON_CACHE, exe)) || (srcVer !== '' && srcVer !== dstVer);
+  if (needsSync) {
+    rmSync(ELECTRON_CACHE, { recursive: true, force: true });
     mkdirSync(ELECTRON_CACHE, { recursive: true });
     cpSync(ELECTRON_SRC, ELECTRON_CACHE, { recursive: true, force: true });
-    console.log(`Synced Electron binary cache -> ${ELECTRON_CACHE}`);
+    console.log(`Synced Electron v${srcVer || 'unknown'} binary cache -> ${ELECTRON_CACHE}`);
   }
 }
 
