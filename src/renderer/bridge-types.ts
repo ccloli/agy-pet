@@ -1,0 +1,19 @@
+import type { ElectronBridgeConfig, CursorVector } from '../electron/preload.ts';
+
+export interface AgyPetBridge {
+  getConnection(): Promise<ElectronBridgeConfig>;
+  movePetBy(dx: number, dy: number): void;
+  commitPetPosition(): Promise<{ x: number; y: number } | null>;
+  showContextMenu(): void;
+  openManager(): void;
+  openPetsFolder(): Promise<boolean>;
+  pickImportPath(mode: 'folder' | 'file'): Promise<string | null>;
+  getPathForFile(file: File): string;
+  onCursorUpdate(handler: (vec: CursorVector) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    agyPetBridge: AgyPetBridge;
+  }
+}

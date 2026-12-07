@@ -1,0 +1,529 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  shell,
+  Tray,
+  type MenuItemConstructorOptions,
+} from 'electron';
+import { existsSync, mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import type { DaemonSnapshot } from '../core/types.ts';
+
+const DAEMON_URL = process.env.AGY_PET_DAEMON_URL?.trim() || '';
+const DAEMON_TOKEN = process.env.AGY_PET_DAEMON_TOKEN?.trim() || '';
+const PLUGIN_ROOT = process.env.AGY_PET_PLUGIN_ROOT?.trim() || resolve(__dirname, '..', '..');
+
+const BASE_WIN_W = 300;
+const BASE_WIN_H = 380;
+
+let petWin: BrowserWindow | null = null;
+let managerWin: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let latestSnapshot: DaemonSnapshot | null = null;
+let sseAbort: AbortController | null = null;
+let cursorTimer: ReturnType<typeof setInterval> | null = null;
+let isQuitting = false;
+
+function petWindowDimensions(scale: number): { width: number; height: number } {
+  const s = Math.min(2, Math.max(0.5, scale || 1));
+  return {
+    width: Math.max(280, Math.round(BASE_WIN_W * Math.max(0.95, s))),
+    height: Math.max(340, Math.round(BASE_WIN_H * Math.max(0.9, s))),
+  };
+}
+
+function clampWindowPosition(
+  pos: { x: number; y: number } | null,
+  width: number,
+  height: number,
+): { x: number; y: number } {
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+
+  if (!pos) {
+    const wa = primary.workArea;
+    return {
+      x: Math.round(wa.x + wa.width - width - 24),
+      y: Math.round(wa.y + wa.height - height - 24),
+    };
+  }
+
+  // Pick display closest to saved center
+  const cx = pos.x + width / 2;
+  const cy = pos.y + height / 2;
+  const target =
+    displays.find(
+      (d) =>
+        cx >= d.workArea.x &&
+        cx <= d.workArea.x + d.workArea.width &&
+        cy >= d.workArea.y &&
+        cy <= d.workArea.y + d.workArea.height,
+    ) ?? primary;
+
+  const wa = target.workArea;
+  return {
+    x: Math.round(Math.min(Math.max(pos.x, wa.x - Math.round(width * 0.25)), wa.x + wa.width - Math.round(width * 0.75))),
+    y: Math.round(Math.min(Math.max(pos.y, wa.y), wa.y + wa.height - Math.round(height * 0.65))),
+  };
+}
+
+async function daemonRequest<T>(path: string, init: RequestInit = {}): Promise<T | null> {
+  if (!DAEMON_URL || !DAEMON_TOKEN) return null;
+  try {
+    const headers = new Headers(init.headers);
+    headers.set('x-agy-pet-token', DAEMON_TOKEN);
+    if (init.body && !headers.has('content-type')) {
+      headers.set('content-type', 'application/json');
+    }
+    const resp = await fetch(`${DAEMON_URL}${path}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function buildMenuTemplate(): MenuItemConstructorOptions[] {
+  const cfg = latestSnapshot?.config;
+  const pets = latestSnapshot?.pets ?? [];
+  const activeId = cfg?.activePetId ?? '';
+
+  const petSubmenu: MenuItemConstructorOptions[] =
+    pets.length > 0
+      ? pets.map((pet) => ({
+          label: `${pet.name} (${pet.format})`,
+          type: 'radio',
+          checked: pet.id === activeId,
+          click: () => {
+            void daemonRequest('/api/pets/select', {
+              method: 'POST',
+              body: JSON.stringify({ petId: pet.id }),
+            });
+          },
+        }))
+      : [{ label: '暂无宠物（打开管理窗口导入）', enabled: false }];
+
+  const scales = [0.75, 1, 1.25, 1.5];
+
+  return [
+    {
+      label: cfg?.visible === false ? '显示桌宠' : '隐藏桌宠',
+      click: () => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ visible: cfg?.visible === false }),
+        });
+      },
+    },
+    {
+      label: '切换宠物',
+      submenu: petSubmenu,
+    },
+    {
+      label: '缩放大小',
+      submenu: scales.map((s) => ({
+        label: `${Math.round(s * 100)}%`,
+        type: 'radio' as const,
+        checked: Math.abs((cfg?.scale ?? 1) - s) < 0.05,
+        click: () => {
+          void daemonRequest('/api/config', {
+            method: 'PATCH',
+            body: JSON.stringify({ scale: s }),
+          });
+        },
+      })),
+    },
+    { type: 'separator' },
+    {
+      label: '始终置顶',
+      type: 'checkbox',
+      checked: cfg?.alwaysOnTop ?? true,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ alwaysOnTop: item.checked }),
+        });
+      },
+    },
+    {
+      label: '锁定位置',
+      type: 'checkbox',
+      checked: cfg?.lockPosition ?? false,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ lockPosition: item.checked }),
+        });
+      },
+    },
+    {
+      label: '显示状态气泡',
+      type: 'checkbox',
+      checked: cfg?.showBubble ?? true,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ showBubble: item.checked }),
+        });
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '切回 Antigravity 窗口',
+      click: () => {
+        void daemonRequest('/api/focus-host', { method: 'POST' });
+      },
+    },
+    {
+      label: '宠物管理与设置…',
+      click: () => openManagerWindow(),
+    },
+    {
+      label: '打开宠物存储目录',
+      click: () => {
+        const dir = latestSnapshot?.petsDir;
+        if (dir) {
+          mkdirSync(dir, { recursive: true });
+          void shell.openPath(dir);
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出 Agy Pet',
+      click: () => {
+        isQuitting = true;
+        void daemonRequest('/api/shutdown', { method: 'POST' }).finally(() => {
+          app.quit();
+        });
+      },
+    },
+  ];
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+}
+
+function applySnapshotToWindows(snap: DaemonSnapshot): void {
+  const prevScale = latestSnapshot?.config.scale;
+  latestSnapshot = snap;
+  refreshTrayMenu();
+
+  if (!petWin || petWin.isDestroyed()) return;
+
+  petWin.setAlwaysOnTop(snap.config.alwaysOnTop, 'floating');
+  if (snap.config.visible) {
+    if (!petWin.isVisible()) petWin.showInactive();
+  } else if (petWin.isVisible()) {
+    petWin.hide();
+  }
+
+  if (prevScale !== undefined && Math.abs(prevScale - snap.config.scale) > 0.01) {
+    const { width, height } = petWindowDimensions(snap.config.scale);
+    const bounds = petWin.getBounds();
+    // Anchor bottom-center so pet stays grounded while resizing
+    const nextX = Math.round(bounds.x + (bounds.width - width) / 2);
+    const nextY = Math.round(bounds.y + (bounds.height - height));
+    const clamped = clampWindowPosition({ x: nextX, y: nextY }, width, height);
+    petWin.setBounds({ x: clamped.x, y: clamped.y, width, height }, false);
+  }
+}
+
+function startDaemonSseLoop(): void {
+  if (!DAEMON_URL || !DAEMON_TOKEN) return;
+
+  const connect = async (): Promise<void> => {
+    while (!isQuitting) {
+      sseAbort = new AbortController();
+      try {
+        const resp = await fetch(`${DAEMON_URL}/api/events`, {
+          headers: { 'x-agy-pet-token': DAEMON_TOKEN },
+          signal: sseAbort.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let eventName = 'message';
+        let dataLines: string[] = [];
+
+        while (!isQuitting) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const line of lines) {
+            if (line === '') {
+              if (dataLines.length > 0) {
+                const raw = dataLines.join('\n');
+                try {
+                  const parsed = JSON.parse(raw) as unknown;
+                  if (eventName === 'snapshot') {
+                    applySnapshotToWindows(parsed as DaemonSnapshot);
+                  } else if (
+                    eventName === 'action' &&
+                    (parsed as { type?: string }).type === 'open-manager'
+                  ) {
+                    openManagerWindow();
+                  }
+                } catch {
+                  // ignore malformed event
+                }
+              }
+              eventName = 'message';
+              dataLines = [];
+              continue;
+            }
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+        }
+      } catch {
+        // retry after short backoff
+      }
+      if (!isQuitting) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  };
+
+  void connect();
+}
+
+function createPetWindow(initial: DaemonSnapshot | null): void {
+  const scale = initial?.config.scale ?? 1;
+  const { width, height } = petWindowDimensions(scale);
+  const pos = clampWindowPosition(initial?.config.position ?? null, width, height);
+
+  petWin = new BrowserWindow({
+    x: pos.x,
+    y: pos.y,
+    width,
+    height,
+    transparent: true,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: initial?.config.alwaysOnTop ?? true,
+    backgroundColor: '#00000000',
+    show: false,
+    webPreferences: {
+      preload: resolve(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  petWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  petWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  petWin.once('ready-to-show', () => {
+    if (!petWin || petWin.isDestroyed()) return;
+    if (latestSnapshot?.config.visible !== false) {
+      petWin.showInactive();
+    }
+  });
+
+  petWin.on('closed', () => {
+    petWin = null;
+  });
+
+  void petWin.loadFile(resolve(__dirname, '..', 'renderer', 'pet.html'));
+}
+
+function openManagerWindow(): void {
+  if (managerWin && !managerWin.isDestroyed()) {
+    if (managerWin.isMinimized()) managerWin.restore();
+    managerWin.show();
+    managerWin.focus();
+    return;
+  }
+
+  managerWin = new BrowserWindow({
+    width: 880,
+    height: 640,
+    minWidth: 680,
+    minHeight: 500,
+    title: 'Agy Pet — 宠物管理与设置',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: resolve(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  managerWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  managerWin.on('closed', () => {
+    managerWin = null;
+  });
+
+  void managerWin.loadFile(resolve(__dirname, '..', 'renderer', 'manager.html'));
+}
+
+function createTrayIcon(): void {
+  const svgPath = join(PLUGIN_ROOT, 'assets', 'logo.svg');
+  let icon = existsSync(svgPath) ? nativeImage.createFromPath(svgPath) : nativeImage.createEmpty();
+  if (!icon.isEmpty()) {
+    icon = icon.resize({ width: 20, height: 20 });
+  }
+  tray = new Tray(icon);
+  tray.setToolTip('Agy Pet');
+  refreshTrayMenu();
+  tray.on('double-click', () => openManagerWindow());
+}
+
+function startCursorTracking(): void {
+  cursorTimer = setInterval(() => {
+    if (!petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
+    const activeId = latestSnapshot?.config.activePetId;
+    const activePet = latestSnapshot?.pets.find((p) => p.id === activeId);
+    if (activePet?.format !== 'codex-v2') return;
+
+    const pt = screen.getCursorScreenPoint();
+    const bounds = petWin.getBounds();
+    // Pet center sits near the lower half of the compact window
+    const petCx = bounds.x + bounds.width / 2;
+    const petCy = bounds.y + bounds.height - 96;
+    const dx = pt.x - petCx;
+    const dy = pt.y - petCy;
+    const distance = Math.hypot(dx, dy);
+    const angleRad = Math.atan2(dy, dx);
+    const insideWindow =
+      pt.x >= bounds.x &&
+      pt.x <= bounds.x + bounds.width &&
+      pt.y >= bounds.y &&
+      pt.y <= bounds.y + bounds.height;
+
+    petWin.webContents.send('agy:cursor-update', { angleRad, distance, insideWindow });
+  }, 70);
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('agy:get-connection', () => ({
+    daemonUrl: DAEMON_URL,
+    daemonToken: DAEMON_TOKEN,
+    platform: process.platform,
+  }));
+
+  ipcMain.on('agy:pet-move-by', (_event, delta: { dx: number; dy: number }) => {
+    if (!petWin || petWin.isDestroyed()) return;
+    if (latestSnapshot?.config.lockPosition) return;
+    const bounds = petWin.getBounds();
+    const nx = Math.round(bounds.x + delta.dx);
+    const ny = Math.round(bounds.y + delta.dy);
+    petWin.setPosition(nx, ny, false);
+  });
+
+  ipcMain.handle('agy:pet-commit-position', async () => {
+    if (!petWin || petWin.isDestroyed()) return null;
+    const bounds = petWin.getBounds();
+    const clamped = clampWindowPosition(
+      { x: bounds.x, y: bounds.y },
+      bounds.width,
+      bounds.height,
+    );
+    if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
+      petWin.setPosition(clamped.x, clamped.y, false);
+    }
+    await daemonRequest('/api/config', {
+      method: 'PATCH',
+      body: JSON.stringify({ position: clamped }),
+    });
+    return clamped;
+  });
+
+  ipcMain.on('agy:show-context-menu', () => {
+    if (!petWin || petWin.isDestroyed()) return;
+    Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: petWin });
+  });
+
+  ipcMain.on('agy:open-manager', () => {
+    openManagerWindow();
+  });
+
+  ipcMain.handle('agy:open-pets-folder', async () => {
+    const dir = latestSnapshot?.petsDir;
+    if (!dir) return false;
+    mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
+    return true;
+  });
+
+  ipcMain.handle('agy:pick-import-path', async (_event, mode: 'folder' | 'file') => {
+    const owner = managerWin && !managerWin.isDestroyed() ? managerWin : undefined;
+    const options: Electron.OpenDialogOptions =
+      mode === 'folder'
+        ? {
+            title: '选择 Codex Pets 或 dsh-pet 宠物文件夹',
+            properties: ['openDirectory'],
+          }
+        : {
+            title: '选择宠物压缩包 (.zip) 或精灵图 (.webp / .png)',
+            properties: ['openFile'],
+            filters: [
+              { name: 'Pet Packages & Spritesheets', extensions: ['zip', 'webp', 'png'] },
+            ],
+          };
+    const res = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0] ?? null;
+  });
+}
+
+const singleLock = app.requestSingleInstanceLock();
+if (!singleLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (petWin && !petWin.isDestroyed()) {
+      petWin.showInactive();
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    // Keep alive in system tray on both Windows and macOS until explicit Quit
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    sseAbort?.abort();
+    if (cursorTimer) clearInterval(cursorTimer);
+  });
+
+  void app.whenReady().then(async () => {
+    registerIpcHandlers();
+    latestSnapshot = await daemonRequest<DaemonSnapshot>('/api/snapshot');
+    createPetWindow(latestSnapshot);
+    createTrayIcon();
+    startDaemonSseLoop();
+    startCursorTracking();
+  });
+}

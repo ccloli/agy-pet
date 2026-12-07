@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' http://127.0.0.1:* https: data: blob:; media-src 'self' http://127.0.0.1:* blob:; connect-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'none';"
+    />
+    <title>Agy Pet — 宠物管理与设置</title>
+    <link rel="stylesheet" href="./manager.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Agy Pet</h1>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="功能分区">
+        <button type="button" role="tab" class="tab is-active" data-tab="pets" aria-selected="true">
+          我的宠物
+        </button>
+        <button type="button" role="tab" class="tab" data-tab="gallery" aria-selected="false">
+          社区画廊
+        </button>
+        <button type="button" role="tab" class="tab" data-tab="settings" aria-selected="false">
+          偏好设置
+        </button>
+      </nav>
+    </header>
+
+    <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+
+    <main class="content">
+      <!-- Tab 1: My Pets -->
+      <section class="panel" id="panel-pets" role="tabpanel">
+        <div class="toolbar">
+          <button type="button" class="btn primary" id="btn-import-folder">导入文件夹</button>
+          <button type="button" class="btn" id="btn-import-file">导入 Zip / 精灵图</button>
+          <button type="button" class="btn" id="btn-open-folder">打开宠物目录</button>
+          <button type="button" class="btn" id="btn-rescan">重新扫描</button>
+        </div>
+
+        <div class="dropzone" id="dropzone">
+          <p class="dropzone-title">支持拖拽导入本地资源包</p>
+          <p class="dropzone-sub">
+            兼容 Codex Pets（文件夹 / .zip / 单张 .webp 或 .png 精灵图）以及 dsh-pet 素材包（config.jsonc + .webm）
+          </p>
+        </div>
+
+        <div class="pet-grid" id="pet-grid"></div>
+        <div class="empty-state" id="pets-empty" hidden>
+          <p>还没有可用的宠物素材。</p>
+          <p class="muted">
+            你可以点击上方按钮导入本地 Codex Pets / dsh-pet 资源包，或切换到「社区画廊」一键安装。
+          </p>
+        </div>
+      </section>
+
+      <!-- Tab 2: Community Gallery -->
+      <section class="panel" id="panel-gallery" role="tabpanel" hidden>
+        <div class="toolbar">
+          <input
+            type="search"
+            class="search-input"
+            id="gallery-search"
+            placeholder="搜索社区 Codex Pets（中文名 / 英文名 / 作者）…"
+            aria-label="搜索社区宠物"
+          />
+          <button type="button" class="btn primary" id="btn-gallery-search">搜索</button>
+        </div>
+        <p class="muted hint-line">
+          直接下载到插件托管目录（无需安装 Codex），安装后即可在「我的宠物」中切换或删除。
+        </p>
+        <div class="pet-grid" id="gallery-grid"></div>
+        <div class="empty-state" id="gallery-status" hidden></div>
+      </section>
+
+      <!-- Tab 3: Settings -->
+      <section class="panel" id="panel-settings" role="tabpanel" hidden>
+        <div class="settings-card">
+          <h2>显示与交互</h2>
+          <label class="setting-row">
+            <span>缩放比例 (<strong id="val-scale">100%</strong>)</span>
+            <input type="range" id="cfg-scale" min="0.5" max="2" step="0.05" value="1" />
+          </label>
+          <label class="setting-row">
+            <span>窗口透明度 (<strong id="val-opacity">100%</strong>)</span>
+            <input type="range" id="cfg-opacity" min="0.3" max="1" step="0.05" value="1" />
+          </label>
+          <label class="setting-row">
+            <span>完成/异常气泡停留 (<strong id="val-bubble-sec">12s</strong>)</span>
+            <input type="range" id="cfg-bubble-sec" min="3" max="60" step="1" value="12" />
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="cfg-visible" />
+            <span>显示桌面悬浮宠</span>
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="cfg-top" />
+            <span>始终置顶显示</span>
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="cfg-lock" />
+            <span>锁定宠物位置（禁止拖拽移动）</span>
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="cfg-bubble" />
+            <span>展示 Agent 状态提醒气泡</span>
+          </label>
+        </div>
+
+        <div class="settings-card">
+          <h2>外部资源目录自动发现（只读复用）</h2>
+          <label class="setting-toggle">
+            <input type="checkbox" id="cfg-discover-codex" />
+            <span>自动扫描 Codex 宠物目录 (~/.codex/pets)</span>
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="cfg-discover-dsh" />
+            <span>自动扫描 dsh-pet 目录 (~/.dsh/dsh-pet)</span>
+          </label>
+          <div class="custom-dsh-section">
+            <div class="custom-dsh-head">
+              <span class="muted">额外本地 dsh-pet 目录（只读链接，不复制大文件）</span>
+              <button type="button" class="btn small" id="btn-add-dsh-dir">添加目录</button>
+            </div>
+            <ul class="path-list" id="custom-dsh-list"></ul>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <h2>可选：气泡文字回复（Reply Bridge Sidecar）</h2>
+          <p class="reply-status-line">
+            当前状态：<strong id="reply-bridge-status">检测中…</strong>
+          </p>
+          <p class="muted">
+            启用本插件内置的 <code>Agy Pet Reply Bridge</code> Sidecar（仅 Antigravity App）后，任务完成时的宠物气泡底部会自动显示文字回复框，回车即可直接向对应会话继续发消息。未启用时默认保持纯提醒 + 点击切回主窗口模式。
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Native modal dialog for destructive pet deletion -->
+    <dialog id="confirm-delete-dialog" aria-labelledby="confirm-delete-title">
+      <h1 id="confirm-delete-title">删除已托管的宠物？</h1>
+      <p id="confirm-delete-desc" class="muted"></p>
+      <form method="dialog" class="dialog-actions">
+        <button type="submit" value="cancel" class="btn" autofocus>取消</button>
+        <button type="submit" value="delete" class="btn danger">确认删除</button>
+      </form>
+    </dialog>
+
+    <script src="./manager.js"></script>
+  </body>
+</html>

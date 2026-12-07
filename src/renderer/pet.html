@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' http://127.0.0.1:* data: blob:; media-src 'self' http://127.0.0.1:* blob:; connect-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'none';"
+    />
+    <title>Agy Pet</title>
+    <link rel="stylesheet" href="./pet.css" />
+  </head>
+  <body>
+    <main class="pet-shell" id="pet-shell">
+      <section class="bubble" id="bubble" hidden aria-live="polite">
+        <div class="bubble-header" id="bubble-clickable" title="点击切回 Antigravity 窗口">
+          <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+          <span class="bubble-title" id="bubble-title"></span>
+          <span class="bubble-workspace" id="bubble-workspace" hidden></span>
+          <button
+            type="button"
+            class="bubble-close"
+            id="bubble-close"
+            aria-label="关闭提醒气泡"
+            title="关闭气泡"
+          >
+            ×
+          </button>
+        </div>
+        <p class="bubble-detail" id="bubble-detail" title="点击切回 Antigravity 窗口"></p>
+        <form class="reply-form" id="reply-form" hidden>
+          <input
+            type="text"
+            class="reply-input"
+            id="reply-input"
+            placeholder="输入文字回复，回车发送…"
+            autocomplete="off"
+            aria-label="回复当前 Antigravity 会话"
+          />
+        </form>
+        <p class="reply-error" id="reply-error" hidden></p>
+      </section>
+
+      <div
+        class="pet-stage"
+        id="pet-stage"
+        role="button"
+        tabindex="0"
+        aria-label="Agy Pet 桌面宠物（拖拽移动，双击切回 Antigravity，右键打开菜单）"
+      >
+        <canvas class="pet-canvas" id="pet-canvas" width="192" height="208" hidden></canvas>
+        <div class="pet-video-stack" id="pet-video-stack" hidden>
+          <video class="pet-video" id="pet-video-a" muted playsinline></video>
+          <video class="pet-video" id="pet-video-b" muted playsinline></video>
+        </div>
+        <div class="empty-badge" id="empty-badge" hidden>
+          <span class="empty-dot" id="empty-dot" aria-hidden="true"></span>
+          <div class="empty-text">
+            <strong class="empty-title">Agy Pet</strong>
+            <span class="empty-sub">点击导入或安装宠物</span>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script src="./pet.js"></script>
+  </body>
+</html>

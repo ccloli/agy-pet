@@ -1,0 +1,453 @@
+import './bridge-types.ts';
+import type { DaemonSnapshot, PetRecord, PetState } from '../core/types.ts';
+import type { CursorVector } from '../electron/preload.ts';
+
+const shellEl = document.getElementById('pet-shell') as HTMLElement;
+const bubbleEl = document.getElementById('bubble') as HTMLElement;
+const bubbleHeaderEl = document.getElementById('bubble-clickable') as HTMLElement;
+const bubbleTitleEl = document.getElementById('bubble-title') as HTMLElement;
+const bubbleWorkspaceEl = document.getElementById('bubble-workspace') as HTMLElement;
+const bubbleDetailEl = document.getElementById('bubble-detail') as HTMLElement;
+const bubbleCloseEl = document.getElementById('bubble-close') as HTMLButtonElement;
+const replyFormEl = document.getElementById('reply-form') as HTMLFormElement;
+const replyInputEl = document.getElementById('reply-input') as HTMLInputElement;
+const replyErrorEl = document.getElementById('reply-error') as HTMLElement;
+
+const stageEl = document.getElementById('pet-stage') as HTMLElement;
+const canvasEl = document.getElementById('pet-canvas') as HTMLCanvasElement;
+const ctx = canvasEl.getContext('2d')!;
+const videoStackEl = document.getElementById('pet-video-stack') as HTMLElement;
+const videoAEl = document.getElementById('pet-video-a') as HTMLVideoElement;
+const videoBEl = document.getElementById('pet-video-b') as HTMLVideoElement;
+const emptyBadgeEl = document.getElementById('empty-badge') as HTMLElement;
+
+let daemonUrl = '';
+let daemonToken = '';
+let platform: NodeJS.Platform = 'win32';
+let snapshot: DaemonSnapshot | null = null;
+let currentPet: PetRecord | null = null;
+
+// Codex spritesheet animation state
+let spriteImg: HTMLImageElement | null = null;
+let loadedSpriteKey = '';
+let frameIndex = 0;
+let lastFrameTs = 0;
+let clickWaveUntil = 0;
+let lastCursor: CursorVector | null = null;
+let lastCursorTs = 0;
+
+// dsh-pet double-buffered video state
+let activeVideoSlot: 0 | 1 = 0;
+let currentVideoAnim = '';
+let dshOneShotActive = false;
+
+const CODEX_ROW_BY_STATE: Record<PetState, number> = {
+  idle: 0,
+  thinking: 7,
+  working: 7,
+  review: 8,
+  waiting: 6,
+  done: 4,
+  error: 5,
+};
+
+const DSH_SLOT_BY_STATE: Record<Exclude<PetState, 'idle'>, number> = {
+  thinking: 0,
+  working: 1,
+  review: 2,
+  waiting: 3,
+  done: 4,
+  error: 5,
+};
+
+function apiHeaders(): Record<string, string> {
+  return {
+    'content-type': 'application/json',
+    'x-agy-pet-token': daemonToken,
+  };
+}
+
+function assetUrl(petId: string, relPath: string): string {
+  const encodedId = encodeURIComponent(petId);
+  const encodedRel = relPath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `${daemonUrl}/assets/pet/${encodedId}/${encodedRel}?token=${encodeURIComponent(daemonToken)}`;
+}
+
+async function postApi(path: string, body?: unknown): Promise<Record<string, unknown>> {
+  const resp = await fetch(`${daemonUrl}${path}`, {
+    method: 'POST',
+    headers: apiHeaders(),
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  return (await resp.json()) as Record<string, unknown>;
+}
+
+function computeCodexLookCell(angleRad: number): { row: number; col: number } {
+  // 16 clockwise sectors across rows 9 (0..7) and 10 (8..15), starting from top (-PI/2)
+  const normalized = (angleRad + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2);
+  const sector = Math.round((normalized / (Math.PI * 2)) * 16) % 16;
+  return {
+    row: sector < 8 ? 9 : 10,
+    col: sector % 8,
+  };
+}
+
+function renderCodexFrame(ts: number): void {
+  if (!currentPet?.codex || !spriteImg || !spriteImg.complete || spriteImg.naturalWidth === 0) {
+    return;
+  }
+  const meta = currentPet.codex;
+  const state: PetState = snapshot?.display.state ?? 'idle';
+  const isWaving = Boolean(snapshot?.display.waving) || ts < clickWaveUntil;
+
+  // Step frames at 8 fps (125ms per frame)
+  const fpsInterval = state === 'working' || state === 'done' ? 105 : 135;
+  if (ts - lastFrameTs >= fpsInterval) {
+    frameIndex = (frameIndex + 1) % meta.columns;
+    lastFrameTs = ts;
+  }
+
+  let row = isWaving ? 3 : CODEX_ROW_BY_STATE[state];
+  let col = frameIndex;
+
+  // Codex v2: 16-direction cursor look-tracking when idle and cursor is nearby
+  if (
+    meta.version === 2 &&
+    state === 'idle' &&
+    !isWaving &&
+    lastCursor &&
+    ts - lastCursorTs < 1500 &&
+    lastCursor.distance > 28 &&
+    lastCursor.distance < 480
+  ) {
+    const look = computeCodexLookCell(lastCursor.angleRad);
+    row = look.row;
+    col = look.col;
+  }
+
+  if (canvasEl.width !== meta.cellWidth || canvasEl.height !== meta.cellHeight) {
+    canvasEl.width = meta.cellWidth;
+    canvasEl.height = meta.cellHeight;
+  }
+  ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+  ctx.drawImage(
+    spriteImg,
+    col * meta.cellWidth,
+    row * meta.cellHeight,
+    meta.cellWidth,
+    meta.cellHeight,
+    0,
+    0,
+    canvasEl.width,
+    canvasEl.height,
+  );
+}
+
+function pickRandom<T>(items: T[], avoid?: T): T | null {
+  if (items.length === 0) return null;
+  if (items.length === 1) return items[0] ?? null;
+  const filtered = avoid !== undefined ? items.filter((i) => i !== avoid) : items;
+  const pool = filtered.length > 0 ? filtered : items;
+  return pool[Math.floor(Math.random() * pool.length)] ?? null;
+}
+
+function pickDshAnimForState(pet: PetRecord, state: PetState): string | null {
+  const dsh = pet.dsh;
+  if (!dsh) return null;
+  if (state !== 'idle') {
+    const slotIdx = DSH_SLOT_BY_STATE[state];
+    const pool = dsh.workStatus[slotIdx] ?? [];
+    if (pool.length > 0) return pickRandom(pool, currentVideoAnim);
+  }
+  return pickRandom(dsh.idle, currentVideoAnim);
+}
+
+function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
+  if (!animName) return;
+  if (animName === currentVideoAnim && !once) return;
+
+  currentVideoAnim = animName;
+  dshOneShotActive = once;
+  const nextSlot: 0 | 1 = activeVideoSlot === 0 ? 1 : 0;
+  const nextEl = nextSlot === 0 ? videoAEl : videoBEl;
+  const oldEl = activeVideoSlot === 0 ? videoAEl : videoBEl;
+
+  const preferredExt = platform === 'darwin' ? '.mov' : '.webm';
+  nextEl.src = assetUrl(pet.id, `anim/${animName}${preferredExt}`);
+  nextEl.loop = !once;
+  nextEl.muted = true;
+  nextEl.playsInline = true;
+
+  nextEl.onended = once
+    ? () => {
+        dshOneShotActive = false;
+        currentVideoAnim = '';
+        if (currentPet?.dsh) {
+          const next = pickDshAnimForState(currentPet, snapshot?.display.state ?? 'idle');
+          if (next) playDshVideo(currentPet, next, false);
+        }
+      }
+    : null;
+
+  const onReady = (): void => {
+    nextEl.removeEventListener('loadeddata', onReady);
+    nextEl.classList.add('is-front');
+    oldEl.classList.remove('is-front');
+    oldEl.pause();
+    activeVideoSlot = nextSlot;
+    void nextEl.play().catch(() => {});
+  };
+
+  nextEl.addEventListener('loadeddata', onReady, { once: true });
+  nextEl.load();
+}
+
+function syncPetAsset(snap: DaemonSnapshot): void {
+  const nextPet =
+    snap.pets.find((p) => p.id === snap.config.activePetId) ?? snap.pets[0] ?? null;
+  const petChanged = nextPet?.id !== currentPet?.id;
+  currentPet = nextPet;
+
+  document.documentElement.style.setProperty('--pet-scale', String(snap.config.scale));
+  shellEl.style.opacity = String(snap.config.opacity);
+
+  if (!nextPet) {
+    canvasEl.hidden = true;
+    videoStackEl.hidden = true;
+    emptyBadgeEl.hidden = false;
+    emptyBadgeEl.dataset.state = snap.display.state;
+    return;
+  }
+
+  emptyBadgeEl.hidden = true;
+
+  if (nextPet.codex) {
+    videoStackEl.hidden = true;
+    videoAEl.pause();
+    videoBEl.pause();
+    canvasEl.hidden = false;
+
+    const key = `${nextPet.id}:${nextPet.codex.spritesheetFile}`;
+    if (key !== loadedSpriteKey) {
+      loadedSpriteKey = key;
+      const img = new Image();
+      img.src = assetUrl(nextPet.id, nextPet.codex.spritesheetFile);
+      spriteImg = img;
+    }
+    return;
+  }
+
+  if (nextPet.dsh) {
+    canvasEl.hidden = true;
+    videoStackEl.hidden = false;
+    if (petChanged) {
+      currentVideoAnim = '';
+      dshOneShotActive = false;
+    }
+    if (!dshOneShotActive) {
+      const targetAnim = pickDshAnimForState(nextPet, snap.display.state);
+      if (targetAnim) {
+        const isTerminal = snap.display.state === 'done' || snap.display.state === 'error';
+        playDshVideo(nextPet, targetAnim, isTerminal);
+      }
+    }
+  }
+}
+
+function syncBubble(snap: DaemonSnapshot): void {
+  const { display, config, replyBridgeAvailable } = snap;
+  const hasMessage = Boolean(display.title || display.detail);
+  const shouldShow = config.showBubble && hasMessage && (display.state !== 'idle' || display.waving);
+
+  bubbleEl.dataset.state = display.state;
+  bubbleEl.hidden = !shouldShow;
+  if (!shouldShow) return;
+
+  bubbleTitleEl.textContent = display.title;
+  bubbleDetailEl.textContent = display.detail;
+
+  if (display.workspaceName) {
+    bubbleWorkspaceEl.textContent = display.workspaceName;
+    bubbleWorkspaceEl.hidden = false;
+  } else {
+    bubbleWorkspaceEl.hidden = true;
+  }
+
+  const showReply =
+    replyBridgeAvailable &&
+    display.canReply &&
+    Boolean(display.conversationId) &&
+    display.conversationId !== 'default';
+  replyFormEl.hidden = !showReply;
+  if (!showReply) {
+    replyErrorEl.hidden = true;
+    replyErrorEl.textContent = '';
+  }
+}
+
+function applySnapshot(next: DaemonSnapshot): void {
+  snapshot = next;
+  syncPetAsset(next);
+  syncBubble(next);
+}
+
+function connectSse(): void {
+  const url = `${daemonUrl}/api/events?token=${encodeURIComponent(daemonToken)}`;
+  const es = new EventSource(url);
+  es.addEventListener('snapshot', (event) => {
+    try {
+      applySnapshot(JSON.parse((event as MessageEvent<string>).data) as DaemonSnapshot);
+    } catch {
+      // ignore parse failure
+    }
+  });
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectSse, 1500);
+  };
+}
+
+// Drag & click handling on pet stage
+let dragStartX = 0;
+let dragStartY = 0;
+let lastScreenX = 0;
+let lastScreenY = 0;
+let isPointerDown = false;
+let didDrag = false;
+
+stageEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  isPointerDown = true;
+  didDrag = false;
+  dragStartX = e.screenX;
+  dragStartY = e.screenY;
+  lastScreenX = e.screenX;
+  lastScreenY = e.screenY;
+  stageEl.setPointerCapture(e.pointerId);
+});
+
+stageEl.addEventListener('pointermove', (e) => {
+  if (!isPointerDown) return;
+  if (snapshot?.config.lockPosition) return;
+  const totalDist = Math.hypot(e.screenX - dragStartX, e.screenY - dragStartY);
+  if (!didDrag && totalDist < 5) return;
+  didDrag = true;
+  stageEl.classList.add('dragging');
+  const dx = e.screenX - lastScreenX;
+  const dy = e.screenY - lastScreenY;
+  lastScreenX = e.screenX;
+  lastScreenY = e.screenY;
+  if (dx !== 0 || dy !== 0) {
+    window.agyPetBridge.movePetBy(dx, dy);
+  }
+});
+
+const finishDrag = (): void => {
+  if (!isPointerDown) return;
+  isPointerDown = false;
+  stageEl.classList.remove('dragging');
+  if (didDrag) {
+    void window.agyPetBridge.commitPetPosition();
+  }
+};
+
+stageEl.addEventListener('pointerup', () => {
+  const wasDrag = didDrag;
+  finishDrag();
+  if (wasDrag) return;
+
+  if (!currentPet) {
+    window.agyPetBridge.openManager();
+    return;
+  }
+
+  // Friendly click reaction
+  if (currentPet.codex) {
+    clickWaveUntil = performance.now() + 1400;
+  } else if (currentPet.dsh && currentPet.dsh.clicks.length > 0) {
+    const clip = pickRandom(currentPet.dsh.clicks, currentVideoAnim);
+    if (clip) playDshVideo(currentPet, clip, true);
+  }
+});
+
+stageEl.addEventListener('pointercancel', finishDrag);
+
+stageEl.addEventListener('dblclick', () => {
+  if (!currentPet) {
+    window.agyPetBridge.openManager();
+    return;
+  }
+  void postApi('/api/focus-host');
+});
+
+stageEl.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  window.agyPetBridge.showContextMenu();
+});
+
+bubbleHeaderEl.addEventListener('click', (e) => {
+  if (e.target === bubbleCloseEl) return;
+  void postApi('/api/focus-host');
+});
+
+bubbleDetailEl.addEventListener('click', () => {
+  void postApi('/api/focus-host');
+});
+
+bubbleCloseEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  bubbleEl.hidden = true;
+  void postApi('/api/dismiss', { conversationId: snapshot?.display.conversationId });
+});
+
+replyFormEl.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = replyInputEl.value.trim();
+  if (!text) return;
+  replyInputEl.disabled = true;
+  replyErrorEl.hidden = true;
+  try {
+    const res = await postApi('/api/reply', {
+      conversationId: snapshot?.display.conversationId,
+      text,
+    });
+    if (res.ok) {
+      replyInputEl.value = '';
+    } else {
+      replyErrorEl.textContent = typeof res.error === 'string' ? res.error : '发送失败';
+      replyErrorEl.hidden = false;
+    }
+  } catch {
+    replyErrorEl.textContent = '发送失败，请检查 reply-bridge 状态';
+    replyErrorEl.hidden = false;
+  } finally {
+    replyInputEl.disabled = false;
+  }
+});
+
+function animationLoop(ts: number): void {
+  renderCodexFrame(ts);
+  requestAnimationFrame(animationLoop);
+}
+
+async function boot(): Promise<void> {
+  const conn = await window.agyPetBridge.getConnection();
+  daemonUrl = conn.daemonUrl;
+  daemonToken = conn.daemonToken;
+  platform = conn.platform;
+
+  window.agyPetBridge.onCursorUpdate((vec) => {
+    lastCursor = vec;
+    lastCursorTs = performance.now();
+  });
+
+  if (daemonUrl && daemonToken) {
+    connectSse();
+  }
+  requestAnimationFrame(animationLoop);
+}
+
+void boot();
