@@ -8,6 +8,7 @@ const bubbleHeaderEl = document.getElementById('bubble-clickable') as HTMLElemen
 const bubbleTitleEl = document.getElementById('bubble-title') as HTMLElement;
 const bubbleDetailEl = document.getElementById('bubble-detail') as HTMLElement;
 const bubbleCloseEl = document.getElementById('bubble-close') as HTMLButtonElement;
+const replyTriggerEl = document.getElementById('reply-trigger') as HTMLButtonElement;
 const replyFormEl = document.getElementById('reply-form') as HTMLFormElement;
 const replyInputEl = document.getElementById('reply-input') as HTMLInputElement;
 const replyErrorEl = document.getElementById('reply-error') as HTMLElement;
@@ -25,6 +26,11 @@ let daemonToken = '';
 let platform: NodeJS.Platform = 'win32';
 let snapshot: DaemonSnapshot | null = null;
 let currentPet: PetRecord | null = null;
+
+// Bubble interactive reply state
+let replyOpen = false;
+let bubbleHovered = false;
+let replyConversationId: string | null = null;
 
 // Codex spritesheet animation state
 let spriteImg: HTMLImageElement | null = null;
@@ -353,27 +359,50 @@ function syncPetAsset(snap: DaemonSnapshot): void {
 }
 
 function syncBubble(snap: DaemonSnapshot): void {
-  const { display, config, replyBridgeAvailable } = snap;
+  const { display, config } = snap;
   const hasMessage = Boolean(display.title || display.detail);
-  const shouldShow =
+  const daemonWantsBubble =
     config.showBubble && hasMessage && (display.state !== 'idle' || display.waving);
 
+  // Keep bubble pinned while user is actively hovering or composing a reply
+  if (!daemonWantsBubble && (replyOpen || (bubbleHovered && !bubbleEl.hidden))) {
+    return;
+  }
+
   bubbleEl.dataset.state = display.state;
-  bubbleEl.hidden = !shouldShow;
-  if (!shouldShow) return;
-
-  bubbleTitleEl.textContent = display.title;
-  bubbleDetailEl.textContent = display.detail;
-
-  const showReply =
-    replyBridgeAvailable &&
-    display.canReply &&
-    Boolean(display.conversationId) &&
-    display.conversationId !== 'default';
-  replyFormEl.hidden = !showReply;
-  if (!showReply) {
+  bubbleEl.hidden = !daemonWantsBubble;
+  if (!daemonWantsBubble) {
+    replyOpen = false;
+    replyConversationId = null;
+    replyTriggerEl.hidden = true;
+    replyFormEl.hidden = true;
     replyErrorEl.hidden = true;
     replyErrorEl.textContent = '';
+    return;
+  }
+
+  bubbleTitleEl.textContent = display.title || '对话';
+  bubbleDetailEl.textContent = display.detail;
+
+  const canShowReply =
+    display.canReply && Boolean(display.conversationId) && display.conversationId !== 'default';
+
+  if (canShowReply) {
+    replyConversationId = display.conversationId;
+  } else if (!replyOpen) {
+    replyConversationId = null;
+  }
+
+  if (replyOpen && replyConversationId) {
+    replyTriggerEl.hidden = true;
+    replyFormEl.hidden = false;
+  } else {
+    replyFormEl.hidden = true;
+    replyTriggerEl.hidden = !canShowReply;
+    if (!canShowReply) {
+      replyErrorEl.hidden = true;
+      replyErrorEl.textContent = '';
+    }
   }
 }
 
@@ -486,25 +515,65 @@ bubbleDetailEl.addEventListener('click', () => {
   void postApi('/api/focus-host');
 });
 
+bubbleEl.addEventListener('pointerenter', () => {
+  bubbleHovered = true;
+});
+
+bubbleEl.addEventListener('pointerleave', () => {
+  bubbleHovered = false;
+  if (!replyOpen && snapshot) {
+    syncBubble(snapshot);
+  }
+});
+
 bubbleCloseEl.addEventListener('click', (e) => {
   e.stopPropagation();
+  replyOpen = false;
+  bubbleHovered = false;
+  replyFormEl.hidden = true;
+  replyTriggerEl.hidden = true;
   bubbleEl.hidden = true;
   void postApi('/api/dismiss', { conversationId: snapshot?.display.conversationId });
+});
+
+replyTriggerEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  replyOpen = true;
+  replyTriggerEl.hidden = true;
+  replyFormEl.hidden = false;
+  replyErrorEl.hidden = true;
+  replyErrorEl.textContent = '';
+  replyInputEl.focus();
+});
+
+replyInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    replyOpen = false;
+    replyFormEl.hidden = true;
+    replyErrorEl.hidden = true;
+    replyErrorEl.textContent = '';
+    if (snapshot) syncBubble(snapshot);
+  }
 });
 
 replyFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = replyInputEl.value.trim();
   if (!text) return;
+  const targetConvId = replyConversationId || snapshot?.display.conversationId;
   replyInputEl.disabled = true;
   replyErrorEl.hidden = true;
   try {
     const res = await postApi('/api/reply', {
-      conversationId: snapshot?.display.conversationId,
+      conversationId: targetConvId,
       text,
     });
     if (res.ok) {
       replyInputEl.value = '';
+      replyOpen = false;
+      replyFormEl.hidden = true;
+      if (snapshot) syncBubble(snapshot);
     } else {
       replyErrorEl.textContent = typeof res.error === 'string' ? res.error : '发送失败';
       replyErrorEl.hidden = false;

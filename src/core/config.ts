@@ -4,8 +4,11 @@ import { parseJsonc } from './jsonc.ts';
 import { writePrivateJson } from './paths.ts';
 import type { AppConfig, WindowPosition } from './types.ts';
 
-export const DEFAULT_GALLERY_INDEX_URL =
+export const LEGACY_GALLERY_INDEX_URL =
   'https://raw.githubusercontent.com/legeling/awesome-codex-pet/main/pets.json';
+
+export const DEFAULT_GALLERY_INDEX_URL =
+  'https://cdn.jsdelivr.net/gh/legeling/awesome-codex-pet@main/pets.json';
 
 export const DEFAULT_CONFIG: AppConfig = {
   activePetId: '',
@@ -56,10 +59,12 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
         .map((item) => item.trim())
     : base.customDshPaths;
 
-  const galleryIndexUrl =
+  const rawGalleryUrl =
     typeof input.galleryIndexUrl === 'string' && /^https?:\/\//i.test(input.galleryIndexUrl.trim())
       ? input.galleryIndexUrl.trim()
       : base.galleryIndexUrl;
+  const galleryIndexUrl =
+    rawGalleryUrl === LEGACY_GALLERY_INDEX_URL ? DEFAULT_GALLERY_INDEX_URL : rawGalleryUrl;
 
   return {
     activePetId:

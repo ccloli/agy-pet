@@ -126,15 +126,29 @@ function describeToolAction(
   };
 }
 
+function cleanMarkdownToPlainText(markdown: string, max = 140): string {
+  const plain = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[`*_~>#]/g, '')
+    .replace(/^\s*[-+•]\s+/gm, '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return truncate(plain, max);
+}
+
 /**
- * Best-effort read of the latest assistant text snippet from a JSONL transcript file.
+ * Reads the first user request from Antigravity's JSONL transcript as an immediate
+ * fallback conversation title before ConversationService returns the official title.
  */
-export function readLatestTranscriptSummary(transcriptPath?: string): string | null {
+export function readFirstUserPromptTitle(transcriptPath?: string): string | null {
   if (!transcriptPath) return null;
   try {
     const raw = readFileSync(transcriptPath, 'utf8');
-    const lines = raw.trim().split(/\r?\n/);
-    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 30); i -= 1) {
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < Math.min(lines.length, 30); i += 1) {
       const line = lines[i]?.trim();
       if (!line) continue;
       let parsed: Record<string, unknown>;
@@ -143,23 +157,63 @@ export function readLatestTranscriptSummary(transcriptPath?: string): string | n
       } catch {
         continue;
       }
-      // Support common Antigravity transcript shapes cleanly
-      const candidates: unknown[] = [
-        parsed.response,
-        parsed.text,
-        parsed.message,
-        (parsed.plannerResponse as { response?: unknown } | undefined)?.response,
-        (parsed.plannerResponse as { modifiedResponse?: unknown } | undefined)?.modifiedResponse,
-      ];
+      if (typeof parsed.type === 'string' && parsed.type.toUpperCase() === 'USER_INPUT') {
+        const content = typeof parsed.content === 'string' ? parsed.content : '';
+        const cleaned = content
+          .replace(/<\/?USER_REQUEST>/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned) return truncate(cleaned, 44);
+      }
+    }
+  } catch {
+    // ignore unreadable transcript
+  }
+  return null;
+}
+
+/**
+ * Reads the latest assistant dialogue text from Antigravity's JSONL transcript file.
+ * Supports Antigravity's native `{ type: "PLANNER_RESPONSE", content: "..." }` entries
+ * as well as legacy response/message fields.
+ */
+export function readLatestTranscriptSummary(transcriptPath?: string): string | null {
+  if (!transcriptPath) return null;
+  try {
+    const raw = readFileSync(transcriptPath, 'utf8');
+    const lines = raw.trim().split(/\r?\n/);
+    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i -= 1) {
+      const line = lines[i]?.trim();
+      if (!line) continue;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      const entryType = typeof parsed.type === 'string' ? parsed.type.toUpperCase() : '';
+      // Skip non-assistant entries (tool output GENERIC, USER_INPUT, SYSTEM_MESSAGE)
+      if (entryType === 'USER_INPUT' || entryType === 'SYSTEM_MESSAGE' || entryType === 'GENERIC') {
+        continue;
+      }
+
+      const candidates: unknown[] = [];
+      if (entryType === 'PLANNER_RESPONSE' || entryType === 'ASSISTANT' || entryType === '') {
+        candidates.push(
+          parsed.content,
+          parsed.response,
+          parsed.text,
+          parsed.message,
+          (parsed.plannerResponse as { response?: unknown } | undefined)?.response,
+          (parsed.plannerResponse as { modifiedResponse?: unknown } | undefined)?.modifiedResponse,
+        );
+      }
+
       for (const candidate of candidates) {
         if (typeof candidate === 'string' && candidate.trim().length > 0) {
-          const firstLine = candidate
-            .replace(/```[\s\S]*?```/g, ' ')
-            .replace(/[#>*`]/g, '')
-            .trim()
-            .split(/\r?\n/)
-            .find((l) => l.trim().length > 0);
-          if (firstLine) return truncate(firstLine, 72);
+          const cleaned = cleanMarkdownToPlainText(candidate, 140);
+          if (cleaned) return cleaned;
         }
       }
     }
@@ -176,6 +230,7 @@ export interface SessionStateStoreOptions {
 
 export class SessionStateStore {
   private readonly sessions = new Map<string, SessionEntry>();
+  private readonly conversationTitles = new Map<string, string>();
   private bubbleDurationMs: number;
   private readonly now: () => number;
   private version = 1;
@@ -194,6 +249,46 @@ export class SessionStateStore {
   }
 
   /**
+   * Stores an authoritative conversation title (e.g. from ConversationService)
+   * and refreshes any active session entry for that conversation.
+   */
+  setConversationTitle(conversationId: string, title: string): boolean {
+    const cleaned = truncate(title, 48);
+    if (!cleaned) return false;
+    const prevTitle = this.conversationTitles.get(conversationId);
+    this.conversationTitles.set(conversationId, cleaned);
+    const entry = this.sessions.get(conversationId);
+    if (entry && entry.title !== cleaned) {
+      entry.title = cleaned;
+      this.version += 1;
+      return true;
+    }
+    return prevTitle !== cleaned;
+  }
+
+  private resolveTitle(
+    conversationId: string,
+    payload: HookPayload,
+    fallback: string,
+    prevTitle?: string,
+  ): string {
+    const known = this.conversationTitles.get(conversationId);
+    if (known) return known;
+    if (prevTitle && prevTitle !== fallback) return prevTitle;
+    const fromTranscript = readFirstUserPromptTitle(payload.transcriptPath);
+    if (fromTranscript) {
+      this.conversationTitles.set(conversationId, fromTranscript);
+      return fromTranscript;
+    }
+    if (typeof payload.lastUserInput === 'string' && payload.lastUserInput.trim() !== '') {
+      const t = truncate(payload.lastUserInput, 44);
+      this.conversationTitles.set(conversationId, t);
+      return t;
+    }
+    return prevTitle || fallback;
+  }
+
+  /**
    * Apply an Antigravity hook event and return true if visible state changed.
    */
   applyHook(payload: HookPayload): boolean {
@@ -208,7 +303,7 @@ export class SessionStateStore {
         this.sessions.set(conversationId, {
           conversationId,
           state: 'idle',
-          title: '新会话开始',
+          title: this.resolveTitle(conversationId, payload, '新会话', prev?.title),
           detail: workspaceName ? `已连接 ${workspaceName}` : '随时待命',
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
@@ -224,12 +319,12 @@ export class SessionStateStore {
       case 'PreInvocation': {
         const promptHint =
           typeof payload.lastUserInput === 'string' && payload.lastUserInput.trim() !== ''
-            ? truncate(payload.lastUserInput, 56)
+            ? truncate(payload.lastUserInput, 90)
             : '正在思考方案…';
         this.sessions.set(conversationId, {
           conversationId,
           state: 'thinking',
-          title: '思考中',
+          title: this.resolveTitle(conversationId, payload, '思考中', prev?.title),
           detail: promptHint,
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
@@ -248,7 +343,7 @@ export class SessionStateStore {
         this.sessions.set(conversationId, {
           conversationId,
           state: info.state,
-          title: info.title,
+          title: this.resolveTitle(conversationId, payload, info.title, prev?.title),
           detail: info.detail,
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: info.needsWindowFocus,
@@ -267,8 +362,8 @@ export class SessionStateStore {
           this.sessions.set(conversationId, {
             conversationId,
             state: 'error',
-            title: '工具执行出错',
-            detail: truncate(err, 68),
+            title: this.resolveTitle(conversationId, payload, '工具执行出错', prev?.title),
+            detail: truncate(err, 90),
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
             canReply: false,
@@ -289,7 +384,7 @@ export class SessionStateStore {
           this.sessions.set(conversationId, {
             conversationId,
             state: info.state === 'waiting' ? 'thinking' : info.state,
-            title: info.state === 'waiting' ? '整理结果' : info.title,
+            title: this.resolveTitle(conversationId, payload, info.title, prev?.title),
             detail: info.state === 'waiting' ? '已收到答复，继续处理…' : info.detail,
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
@@ -308,11 +403,12 @@ export class SessionStateStore {
         if (prev && (prev.state === 'waiting' || prev.state === 'error')) {
           return false;
         }
+        const interimReply = readLatestTranscriptSummary(payload.transcriptPath);
         this.sessions.set(conversationId, {
           conversationId,
           state: 'thinking',
-          title: '思考中',
-          detail: prev?.detail || '正在生成回复…',
+          title: this.resolveTitle(conversationId, payload, '对话中', prev?.title),
+          detail: interimReply || prev?.detail || '正在生成回复…',
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
           canReply: false,
@@ -345,8 +441,8 @@ export class SessionStateStore {
           this.sessions.set(conversationId, {
             conversationId,
             state: 'error',
-            title: '执行异常',
-            detail: truncate(detail, 68),
+            title: this.resolveTitle(conversationId, payload, '执行异常', prev?.title),
+            detail: truncate(detail, 120),
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: true,
             canReply: true,
@@ -355,13 +451,12 @@ export class SessionStateStore {
             waveUntil: null,
           });
         } else {
-          const summary =
-            readLatestTranscriptSummary(payload.transcriptPath) || '本轮任务已完成，点我切回查看';
+          const latestReply = readLatestTranscriptSummary(payload.transcriptPath);
           this.sessions.set(conversationId, {
             conversationId,
             state: 'done',
-            title: '已完成',
-            detail: summary,
+            title: this.resolveTitle(conversationId, payload, '对话', prev?.title),
+            detail: latestReply || prev?.detail || '等待你的下一条消息',
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
             canReply: true,
@@ -388,8 +483,8 @@ export class SessionStateStore {
     this.sessions.set(conversationId, {
       conversationId,
       state: 'thinking',
-      title: '已发送回复',
-      detail: truncate(replyText, 56),
+      title: this.conversationTitles.get(conversationId) || prev?.title || '对话',
+      detail: truncate(replyText, 90),
       workspaceName: prev?.workspaceName ?? '',
       needsWindowFocus: false,
       canReply: false,

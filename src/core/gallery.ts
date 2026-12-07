@@ -21,7 +21,11 @@ interface RawAwesomePetItem {
   path?: string;
 }
 
-const DEFAULT_RAW_BASE = 'https://raw.githubusercontent.com/legeling/awesome-codex-pet/main';
+const DEFAULT_RAW_BASE = 'https://cdn.jsdelivr.net/gh/legeling/awesome-codex-pet@main';
+const FALLBACK_GALLERY_URLS = [
+  'https://cdn.jsdelivr.net/gh/legeling/awesome-codex-pet@main/pets.json',
+  'https://raw.githubusercontent.com/legeling/awesome-codex-pet/main/pets.json',
+];
 
 function deriveRawBase(indexUrl: string): string {
   const idx = indexUrl.lastIndexOf('/');
@@ -39,7 +43,7 @@ function normalizeGalleryItem(
   const folder = (item.path || `pets/${id}`).replace(/^\/+|\/+$/g, '');
   const petJsonUrl = item.petJsonUrl || `${rawBase}/${folder}/pet.json`;
   const spritesheetUrl = item.spritesheetUrl || `${rawBase}/${folder}/spritesheet.webp`;
-  const previewUrl = item.previewUrl || `${rawBase}/assets/previews/${id}/idle.gif`;
+  const previewUrl = item.previewUrl || spritesheetUrl;
 
   const author =
     typeof item.author === 'string'
@@ -77,17 +81,40 @@ export async function fetchGalleryIndex(
   if (!/^https?:\/\//i.test(indexUrl)) {
     throw new Error('画廊索引地址必须使用 http/https');
   }
-  const resp = await fetchImpl(indexUrl, {
-    headers: { Accept: 'application/json', 'User-Agent': 'agy-pet/0.1' },
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!resp.ok) {
-    throw new Error(`拉取画廊索引失败 (HTTP ${resp.status})`);
+  const candidates = [indexUrl];
+  for (const fb of FALLBACK_GALLERY_URLS) {
+    if (!candidates.includes(fb) && (indexUrl.includes('awesome-codex-pet') || fb === indexUrl)) {
+      candidates.push(fb);
+    }
+  }
+
+  let resp: Response | null = null;
+  let resolvedUrl = indexUrl;
+  let lastError: unknown = null;
+  for (const url of candidates) {
+    try {
+      const attempt = await fetchImpl(url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'agy-pet/0.1' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (attempt.ok) {
+        resp = attempt;
+        resolvedUrl = url;
+        break;
+      }
+      lastError = new Error(`HTTP ${attempt.status}`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!resp) {
+    const detail = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(`拉取画廊索引失败 (${detail})`);
   }
   const payload = (await resp.json()) as RawAwesomePetItem[] | { pets?: RawAwesomePetItem[] };
   const list = Array.isArray(payload) ? payload : Array.isArray(payload.pets) ? payload.pets : [];
 
-  const rawBase = deriveRawBase(indexUrl);
+  const rawBase = deriveRawBase(resolvedUrl);
   const installedSlugs = new Set(installedPets.map((p) => p.slug));
   const q = query.trim().toLowerCase();
 

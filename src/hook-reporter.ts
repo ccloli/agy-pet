@@ -45,6 +45,17 @@ function readStdin(timeoutMs = 150): Promise<string> {
 
 function postToDaemon(port: number, token: string, body: string, timeoutMs = 200): Promise<void> {
   return new Promise((done) => {
+    const headers: Record<string, string | number> = {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': Buffer.byteLength(body),
+      'x-agy-pet-token': token,
+    };
+    if (process.env.ANTIGRAVITY_LS_ADDRESS) {
+      headers['x-agy-ls-address'] = process.env.ANTIGRAVITY_LS_ADDRESS;
+    }
+    if (process.env.ANTIGRAVITY_CSRF_TOKEN) {
+      headers['x-agy-csrf-token'] = process.env.ANTIGRAVITY_CSRF_TOKEN;
+    }
     const req = request(
       {
         hostname: '127.0.0.1',
@@ -52,11 +63,7 @@ function postToDaemon(port: number, token: string, body: string, timeoutMs = 200
         path: '/api/hook',
         method: 'POST',
         timeout: timeoutMs,
-        headers: {
-          'content-type': 'application/json; charset=utf-8',
-          'content-length': Buffer.byteLength(body),
-          'x-agy-pet-token': token,
-        },
+        headers,
       },
       (res) => {
         res.resume();

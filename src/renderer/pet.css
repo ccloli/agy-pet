@@ -88,6 +88,7 @@ body {
 }
 
 .bubble {
+  position: relative;
   width: 100%;
   max-width: 276px;
   padding: 10px 12px;
@@ -172,9 +173,14 @@ body {
 }
 
 .bubble-title {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bubble-close {
@@ -201,14 +207,55 @@ body {
 .bubble-detail {
   margin: 0;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-muted);
   cursor: pointer;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
-  word-break: break-word;
+  word-break: break-all;
+}
+
+.reply-overlay-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  border: 1px solid var(--bubble-border);
+  background: var(--state-thinking);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  translate: 0 4px;
+  transition:
+    opacity 0.16s ease,
+    translate 0.16s ease,
+    filter 0.12s ease;
+}
+
+.bubble:hover .reply-overlay-btn:not([hidden]),
+.bubble:focus-within .reply-overlay-btn:not([hidden]) {
+  opacity: 1;
+  pointer-events: auto;
+  translate: 0 0;
+}
+
+.reply-overlay-btn:hover {
+  filter: brightness(1.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-overlay-btn {
+    translate: none;
+    transition-duration: 0.08s;
+  }
 }
 
 .reply-form {
@@ -253,6 +300,7 @@ body {
 .pet-canvas[hidden],
 .pet-video-stack[hidden],
 .empty-badge[hidden],
+.reply-overlay-btn[hidden],
 .reply-form[hidden],
 .reply-error[hidden] {
   display: none;

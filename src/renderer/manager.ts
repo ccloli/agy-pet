@@ -282,6 +282,56 @@ async function importLocalPath(path: string): Promise<void> {
   }
 }
 
+function buildGalleryPreview(item: GalleryEntry): HTMLElement {
+  const preview = document.createElement('div');
+  preview.className = 'pet-preview';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 208;
+  canvas.setAttribute('aria-label', item.name);
+  preview.appendChild(canvas);
+
+  const loadIntoCanvas = (): void => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const rows = item.version === 2 ? 11 : 9;
+      const cellW = Math.max(1, Math.floor(img.naturalWidth / 8));
+      const cellH = Math.max(1, Math.floor(img.naturalHeight / rows));
+      canvas.width = cellW;
+      canvas.height = cellH;
+      const context = canvas.getContext('2d');
+      context?.drawImage(img, 0, 0, cellW, cellH, 0, 0, cellW, cellH);
+    };
+    img.onerror = () => {
+      preview.replaceChildren();
+      const fallback = document.createElement('span');
+      fallback.className = 'muted';
+      fallback.textContent = '预览加载失败';
+      preview.appendChild(fallback);
+    };
+    img.src = item.spritesheetUrl;
+  };
+
+  if ('IntersectionObserver' in window) {
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          obs.disconnect();
+          loadIntoCanvas();
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    obs.observe(preview);
+  } else {
+    loadIntoCanvas();
+  }
+
+  return preview;
+}
+
 async function loadGallery(query: string): Promise<void> {
   galleryGridEl.replaceChildren();
   galleryStatusEl.textContent = '正在加载社区宠物清单…';
@@ -303,14 +353,7 @@ async function loadGallery(query: string): Promise<void> {
       const card = document.createElement('article');
       card.className = 'pet-card';
 
-      const preview = document.createElement('div');
-      preview.className = 'pet-preview';
-      const img = document.createElement('img');
-      img.loading = 'lazy';
-      img.alt = item.name;
-      img.src = item.previewUrl || item.spritesheetUrl;
-      preview.appendChild(img);
-      card.appendChild(preview);
+      card.appendChild(buildGalleryPreview(item));
 
       const meta = document.createElement('div');
       meta.className = 'pet-meta';

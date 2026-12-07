@@ -6,8 +6,19 @@ import { join } from 'node:path';
 import { zipSync } from 'fflate';
 import { parseJsonc } from './jsonc.ts';
 import { parseImageDimensions } from './image-meta.ts';
-import { DEFAULT_CONFIG, loadConfig, saveConfig } from './config.ts';
-import { SessionStateStore } from './state-machine.ts';
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_GALLERY_INDEX_URL,
+  LEGACY_GALLERY_INDEX_URL,
+  loadConfig,
+  sanitizeConfig,
+  saveConfig,
+} from './config.ts';
+import {
+  readFirstUserPromptTitle,
+  readLatestTranscriptSummary,
+  SessionStateStore,
+} from './state-machine.ts';
 import {
   deleteManagedPet,
   discoverAllPets,
@@ -74,6 +85,48 @@ test('config loads defaults and persists clamped updates', () => {
     assert.equal(updated.opacity, 0.3);
     assert.deepEqual(updated.position, { x: 100, y: 201 });
     assert.equal(loadConfig(dir).scale, 2);
+
+    // Legacy raw.githubusercontent.com default URL auto-migrates to jsDelivr
+    const migrated = sanitizeConfig({ galleryIndexUrl: LEGACY_GALLERY_INDEX_URL });
+    assert.equal(migrated.galleryIndexUrl, DEFAULT_GALLERY_INDEX_URL);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('transcript helpers extract Antigravity PLANNER_RESPONSE dialogue and first USER_INPUT title', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pet-tr-'));
+  try {
+    const file = join(dir, 'transcript.jsonl');
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'USER_INPUT',
+          content: '<USER_REQUEST>\n帮我优化一下登录页性能\n</USER_REQUEST>',
+        }),
+        JSON.stringify({ type: 'GENERIC', content: 'tool stdout noise' }),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          content: '已完成 **登录页** 优化，详见 [login.ts](file:///login.ts)。',
+        }),
+      ].join('\n'),
+    );
+    assert.equal(readFirstUserPromptTitle(file), '帮我优化一下登录页性能');
+    assert.equal(readLatestTranscriptSummary(file), '已完成 登录页 优化，详见 login.ts。');
+
+    const store = new SessionStateStore();
+    store.setConversationTitle('conv-1', 'Login Page Perf Optimization');
+    store.applyHook({
+      hookEventName: 'Stop',
+      conversationId: 'conv-1',
+      transcriptPath: file,
+      terminationReason: 'NO_TOOL_CALL',
+    });
+    const display = store.getDisplayState();
+    assert.equal(display.state, 'done');
+    assert.equal(display.title, 'Login Page Perf Optimization');
+    assert.equal(display.detail, '已完成 登录页 优化，详见 login.ts。');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

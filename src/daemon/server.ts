@@ -27,6 +27,7 @@ import type {
   PetRecord,
   RuntimeInfo,
 } from '../core/types.ts';
+import { ConversationTitleResolver } from './conversation-title.ts';
 import { probeReplyBridge, sendReplyViaBridge } from './reply-client.ts';
 import { focusAntigravityWindow } from './window-focus.ts';
 
@@ -160,6 +161,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 
   let config: AppConfig = loadConfig(options.dataDir);
   const store = new SessionStateStore({ bubbleDurationMs: config.bubbleDurationMs });
+  const titleResolver = new ConversationTitleResolver(env);
   let pets: PetRecord[] = discoverAllPets({
     pluginRoot: options.pluginRoot,
     dataDir: options.dataDir,
@@ -325,7 +327,23 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       }
 
       if (pathname === '/api/hook' && method === 'POST') {
+        const lsAddr = req.headers['x-agy-ls-address'];
+        const csrf = req.headers['x-agy-csrf-token'];
+        titleResolver.updateCredentials(
+          typeof lsAddr === 'string' ? lsAddr : undefined,
+          typeof csrf === 'string' ? csrf : undefined,
+        );
         const payload = await readJsonBody<HookPayload>(req);
+        const convId = payload.conversationId?.trim();
+        if (convId && convId !== 'default') {
+          const cached = titleResolver.getCached(convId);
+          if (cached) store.setConversationTitle(convId, cached);
+          titleResolver.resolveAsync(convId, (title) => {
+            if (store.setConversationTitle(convId, title)) {
+              broadcastSnapshot();
+            }
+          });
+        }
         const changed = store.applyHook(payload);
         if (changed) broadcastSnapshot();
         sendJson(res, 200, { ok: true, changed });
