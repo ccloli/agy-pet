@@ -111,12 +111,12 @@ body {
   padding: 11px 10px 7px 12px;
 }
 
-.pet-shell[data-bubble-align='left'] .bubble-stack {
-  align-self: flex-start;
+.pet-shell .bubble-stack {
+  transform: translateX(var(--bubble-offset-x, 0px));
 }
 
-.pet-shell[data-bubble-align='right'] .bubble-stack {
-  align-self: flex-end;
+.pet-shell .pet-stage {
+  transform: translateX(var(--pet-offset-x, 0px));
 }
 
 .bubble-stack {

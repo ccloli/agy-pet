@@ -85,12 +85,12 @@ test('config loads defaults and persists clamped updates', () => {
       scale: 99,
       opacity: 0.1,
       cursorLook: false,
-      position: { x: 100.4, y: 200.6 },
+      position: { x: 100.4, y: 200.6, petOffsetX: 84.4 },
     });
     assert.equal(updated.scale, 2);
     assert.equal(updated.opacity, 0.3);
     assert.equal(updated.cursorLook, false);
-    assert.deepEqual(updated.position, { x: 100, y: 201 });
+    assert.deepEqual(updated.position, { x: 100, y: 201, petOffsetX: 84 });
     assert.equal(loadConfig(dir).scale, 2);
     assert.equal(loadConfig(dir).cursorLook, false);
 

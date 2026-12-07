@@ -34,10 +34,17 @@ function clamp(val: number, min: number, max: number): number {
 
 function sanitizePosition(raw: unknown): WindowPosition | null {
   if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as { x?: unknown; y?: unknown };
+  const obj = raw as { x?: unknown; y?: unknown; petOffsetX?: unknown };
   if (typeof obj.x !== 'number' || typeof obj.y !== 'number') return null;
   if (!Number.isFinite(obj.x) || !Number.isFinite(obj.y)) return null;
-  return { x: Math.round(obj.x), y: Math.round(obj.y) };
+  const pos: WindowPosition = { x: Math.round(obj.x), y: Math.round(obj.y) };
+  if (typeof obj.petOffsetX === 'number' && Number.isFinite(obj.petOffsetX)) {
+    const clampedOffset = Math.round(clamp(obj.petOffsetX, -240, 240));
+    if (clampedOffset !== 0) {
+      pos.petOffsetX = clampedOffset;
+    }
+  }
+  return pos;
 }
 
 export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): AppConfig {

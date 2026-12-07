@@ -1023,7 +1023,8 @@ async function boot(): Promise<void> {
 
   window.agyPetBridge.onLayoutHint((hint) => {
     shellEl.dataset.bubblePlacement = hint.bubblePlacement;
-    shellEl.dataset.bubbleAlign = hint.bubbleAlign;
+    shellEl.style.setProperty('--pet-offset-x', `${Math.round(hint.petOffsetX)}px`);
+    shellEl.style.setProperty('--bubble-offset-x', `${Math.round(hint.bubbleOffsetX)}px`);
     refreshMousePassThrough();
   });
 

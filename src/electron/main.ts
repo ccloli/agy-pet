@@ -54,10 +54,10 @@ let currentExtraStackHeight = 0;
 let isIgnoringMouse = true;
 let lastDragActivityTs = 0;
 let isApplyingBounds = false;
-let dragOffsetX = 0;
-let dragOffsetY = 0;
 let isDragging = false;
-let currentLayoutHint: LayoutHint = { bubblePlacement: 'top', bubbleAlign: 'center' };
+let dragPetOffsetX = 0;
+let dragPetOffsetY = 0;
+let currentLayoutHint: LayoutHint = { bubblePlacement: 'top', petOffsetX: 0, bubbleOffsetX: 0 };
 
 function applyIgnoreMouse(ignore: boolean): void {
   if (!petWin || petWin.isDestroyed()) return;
@@ -74,7 +74,8 @@ function sendLayoutHint(hint: LayoutHint, force = false): void {
   if (
     !force &&
     hint.bubblePlacement === currentLayoutHint.bubblePlacement &&
-    hint.bubbleAlign === currentLayoutHint.bubbleAlign
+    hint.petOffsetX === currentLayoutHint.petOffsetX &&
+    hint.bubbleOffsetX === currentLayoutHint.bubbleOffsetX
   ) {
     return;
   }
@@ -162,58 +163,122 @@ function pickNearestDisplay(px: number, py: number): Electron.Display {
   return best;
 }
 
-function clampWindowPosition(
-  pos: { x: number; y: number } | null,
+function isActiveDshPet(snap: DaemonSnapshot | null = latestSnapshot): boolean {
+  const activeId = snap?.config.activePetId;
+  const activePet = snap?.pets.find((p) => p.id === activeId);
+  return activePet?.format === 'dsh-webm';
+}
+
+function getPetSafeHalfSize(scale: number, isDsh: boolean): { halfW: number; halfH: number } {
+  return {
+    halfW: Math.round((isDsh ? 76 : 60) * scale) + 8,
+    halfH: Math.round(91 * scale) + 6,
+  };
+}
+
+function getPetCenterFromWindow(
+  winX: number,
+  winY: number,
+  winW: number,
+  winH: number,
+  scale: number,
+  hint: LayoutHint,
+): { cx: number; cy: number } {
+  const halfPetH = Math.round(91 * scale);
+  return {
+    cx: winX + winW / 2 + hint.petOffsetX,
+    cy: hint.bubblePlacement === 'bottom' ? winY + 8 + halfPetH : winY + winH - 10 - halfPetH,
+  };
+}
+
+/**
+ * Computes window bounds + inner pet/bubble offsets from the pet's visual center.
+ * Safe zone is strictly the pet's own silhouette + small padding, while the outer
+ * transparent window stays inside workArea so bubbles never overflow any screen edge.
+ */
+function solvePetLayout(
+  desiredCx: number,
+  desiredCy: number,
   width: number,
   height: number,
-  scale = latestSnapshot?.config.scale ?? 1,
+  scale: number,
+  isDsh: boolean,
+  clampToWorkArea: boolean,
 ): { x: number; y: number; layout: LayoutHint } {
-  const primary = screen.getPrimaryDisplay();
-
-  if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
-    const wa = primary.workArea;
-    const x = Math.round(wa.x + wa.width - width - 16);
-    const y = Math.round(wa.y + wa.height - height - 12);
-    return { x, y, layout: { bubblePlacement: 'top', bubbleAlign: 'left' } };
-  }
-
-  // Anchor display selection on the pet's body rather than the transparent top bubble area,
-  // so dragging near edges of a smaller lower display stays on that display.
-  const petCx = pos.x + width / 2;
-  const petCy =
-    currentLayoutHint.bubblePlacement === 'bottom'
-      ? pos.y + Math.round(96 * scale)
-      : pos.y + height - Math.round(96 * scale);
-  const target = pickNearestDisplay(petCx, petCy);
+  const target = pickNearestDisplay(desiredCx, desiredCy);
   const wa = target.workArea;
+  const { halfW, halfH } = getPetSafeHalfSize(scale, isDsh);
+  const halfPetH = Math.round(91 * scale);
 
-  const clampedX =
-    width >= wa.width ? wa.x : Math.round(Math.min(Math.max(pos.x, wa.x), wa.x + wa.width - width));
-  const clampedY =
-    height >= wa.height
+  const cx = clampToWorkArea
+    ? Math.min(Math.max(desiredCx, wa.x + halfW), wa.x + wa.width - halfW)
+    : desiredCx;
+  const cy = clampToWorkArea
+    ? Math.min(Math.max(desiredCy, wa.y + halfH), wa.y + wa.height - halfH)
+    : desiredCy;
+
+  // Auto-flip bubbles below the pet when near the top of a monitor
+  const spaceAbove = cy - halfH - wa.y;
+  const spaceBelow = wa.y + wa.height - (cy + halfH);
+  const neededHeadroom = Math.max(120, height - Math.round(182 * scale) - 12);
+  const bubblePlacement: LayoutHint['bubblePlacement'] =
+    spaceAbove < neededHeadroom && spaceBelow > spaceAbove ? 'bottom' : 'top';
+
+  const maxPetShift = Math.max(0, Math.floor(width / 2 - halfW));
+  const clampedWinX =
+    width >= wa.width
+      ? wa.x
+      : Math.round(Math.min(Math.max(cx - width / 2, wa.x), wa.x + wa.width - width));
+  const rawShift = Math.round(cx - (clampedWinX + width / 2));
+  const petOffsetX = Math.min(Math.max(rawShift, -maxPetShift), maxPetShift);
+  const winX = clampToWorkArea ? clampedWinX : Math.round(cx - width / 2 - petOffsetX);
+
+  const rawWinY =
+    bubblePlacement === 'bottom'
+      ? Math.round(cy - 8 - halfPetH)
+      : Math.round(cy + 10 + halfPetH - height);
+  const winY = clampToWorkArea
+    ? height >= wa.height
       ? wa.y
-      : Math.round(Math.min(Math.max(pos.y, wa.y), wa.y + wa.height - height));
+      : Math.round(Math.min(Math.max(rawWinY, wa.y), wa.y + wa.height - height))
+    : rawWinY;
 
-  let bubbleAlign: LayoutHint['bubbleAlign'] = 'center';
-  if (wa.x + wa.width - (clampedX + width) <= 24) {
-    bubbleAlign = 'left';
-  } else if (clampedX - wa.x <= 24) {
-    bubbleAlign = 'right';
-  }
-
-  // Flip bubbles below the pet if user drags the window up against the monitor's top edge
-  let bubblePlacement: LayoutHint['bubblePlacement'] = currentLayoutHint.bubblePlacement;
-  if (pos.y < wa.y - 24) {
-    bubblePlacement = 'bottom';
-  } else if (clampedY > wa.y + 40) {
-    bubblePlacement = 'top';
-  }
+  const bubbleMaxOffset = Math.max(0, Math.floor((width - 20 - 276) / 2));
+  const bubbleOffsetX = Math.round(
+    Math.min(Math.max(petOffsetX, -bubbleMaxOffset), bubbleMaxOffset),
+  );
 
   return {
-    x: clampedX,
-    y: clampedY,
-    layout: { bubblePlacement, bubbleAlign },
+    x: winX,
+    y: winY,
+    layout: { bubblePlacement, petOffsetX, bubbleOffsetX },
   };
+}
+
+function solveInitialLayout(
+  savedPos: { x: number; y: number; petOffsetX?: number } | null,
+  width: number,
+  height: number,
+  scale: number,
+  isDsh: boolean,
+): { x: number; y: number; layout: LayoutHint } {
+  const { halfW, halfH } = getPetSafeHalfSize(scale, isDsh);
+  if (!savedPos || !Number.isFinite(savedPos.x) || !Number.isFinite(savedPos.y)) {
+    const wa = screen.getPrimaryDisplay().workArea;
+    const defaultCx = wa.x + wa.width - halfW - 4;
+    const defaultCy = wa.y + wa.height - halfH - 4;
+    return solvePetLayout(defaultCx, defaultCy, width, height, scale, isDsh, true);
+  }
+
+  const savedOffsetX =
+    typeof savedPos.petOffsetX === 'number' && Number.isFinite(savedPos.petOffsetX)
+      ? savedPos.petOffsetX
+      : 0;
+  const halfPetH = Math.round(91 * scale);
+  const baseH = height - currentExtraStackHeight;
+  const desiredCx = savedPos.x + width / 2 + savedOffsetX;
+  const desiredCy = savedPos.y + baseH - 10 - halfPetH;
+  return solvePetLayout(desiredCx, desiredCy, width, height, scale, isDsh, true);
 }
 
 async function daemonRequest<T>(path: string, init: RequestInit = {}): Promise<T | null> {
@@ -406,19 +471,30 @@ function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const stackHeightChanged = nextExtraHeight !== currentExtraStackHeight;
 
   if (scaleChanged || stackHeightChanged) {
-    const prevDim = petWindowDimensions(prevScale ?? snap.config.scale, currentExtraStackHeight);
+    const oldScale = prevScale ?? snap.config.scale;
+    const prevDim = petWindowDimensions(oldScale, currentExtraStackHeight);
+    const bounds = petWin.getBounds();
+    const petCenter = getPetCenterFromWindow(
+      bounds.x,
+      bounds.y,
+      prevDim.width,
+      prevDim.height,
+      oldScale,
+      currentLayoutHint,
+    );
     currentExtraStackHeight = nextExtraHeight;
     const { width, height } = petWindowDimensions(snap.config.scale, nextExtraHeight);
-    const bounds = petWin.getBounds();
-    // Anchor on the pet's end of the window (bottom when bubbles are on top; top when bubbles are below)
-    const nextX = Math.round(bounds.x + (prevDim.width - width) / 2);
-    const nextY =
-      currentLayoutHint.bubblePlacement === 'bottom'
-        ? bounds.y
-        : Math.round(bounds.y + (prevDim.height - height));
-    const clamped = clampWindowPosition({ x: nextX, y: nextY }, width, height, snap.config.scale);
-    setPetBoundsSafe(clamped.x, clamped.y, width, height);
-    sendLayoutHint(clamped.layout);
+    const solved = solvePetLayout(
+      petCenter.cx,
+      petCenter.cy,
+      width,
+      height,
+      snap.config.scale,
+      isActiveDshPet(snap),
+      true,
+    );
+    setPetBoundsSafe(solved.x, solved.y, width, height);
+    sendLayoutHint(solved.layout);
   }
 }
 
@@ -495,10 +571,13 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
   const scale = initial?.config.scale ?? 1;
   currentExtraStackHeight = computeExtraStackHeight(initial);
   const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
-  const initialPos = initial?.config.position
-    ? { x: initial.config.position.x, y: initial.config.position.y - currentExtraStackHeight }
-    : null;
-  const pos = clampWindowPosition(initialPos, width, height, scale);
+  const pos = solveInitialLayout(
+    initial?.config.position ?? null,
+    width,
+    height,
+    scale,
+    isActiveDshPet(initial),
+  );
   currentLayoutHint = pos.layout;
 
   petWin = new BrowserWindow({
@@ -665,12 +744,17 @@ function startCursorTracking(): void {
     if (activePet?.format !== 'codex-v2') return;
 
     const scale = latestSnapshot?.config.scale ?? 1;
-    // Pet center sits near the pet's end of the compact window
-    const petCx = bounds.x + bounds.width / 2;
-    const petCy =
-      currentLayoutHint.bubblePlacement === 'bottom'
-        ? bounds.y + Math.round(96 * scale)
-        : bounds.y + bounds.height - Math.round(96 * scale);
+    // Pet center accounts for both vertical bubble placement and horizontal corner shift
+    const petCenter = getPetCenterFromWindow(
+      bounds.x,
+      bounds.y,
+      bounds.width,
+      bounds.height,
+      scale,
+      currentLayoutHint,
+    );
+    const petCx = petCenter.cx;
+    const petCy = petCenter.cy;
 
     // Priority 1: Computer Use virtual pointer coordinates (independent of user-cursor toggle)
     const virtualTarget = latestSnapshot?.display.lookTarget;
@@ -723,13 +807,33 @@ function registerIpcHandlers(): void {
     const scale = latestSnapshot?.config.scale ?? 1;
     const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
     const bounds = petWin.getBounds();
-    const clamped = clampWindowPosition({ x: bounds.x, y: bounds.y }, width, height, scale);
-    setPetBoundsSafe(clamped.x, clamped.y, width, height);
-    sendLayoutHint(clamped.layout);
+    const petCenter = getPetCenterFromWindow(
+      bounds.x,
+      bounds.y,
+      width,
+      height,
+      scale,
+      currentLayoutHint,
+    );
+    const solved = solvePetLayout(
+      petCenter.cx,
+      petCenter.cy,
+      width,
+      height,
+      scale,
+      isActiveDshPet(),
+      true,
+    );
+    setPetBoundsSafe(solved.x, solved.y, width, height);
+    sendLayoutHint(solved.layout);
     // Normalize saved y to base window height so multi-session headroom never drifts saved position
     const savedY =
-      clamped.layout.bubblePlacement === 'bottom' ? clamped.y : clamped.y + currentExtraStackHeight;
-    const savedPos = { x: clamped.x, y: savedY };
+      solved.layout.bubblePlacement === 'bottom' ? solved.y : solved.y + currentExtraStackHeight;
+    const savedPos = {
+      x: solved.x,
+      y: savedY,
+      ...(solved.layout.petOffsetX !== 0 ? { petOffsetX: solved.layout.petOffsetX } : {}),
+    };
     await daemonRequest('/api/config', {
       method: 'PATCH',
       body: JSON.stringify({ position: savedPos }),
@@ -741,9 +845,19 @@ function registerIpcHandlers(): void {
     if (!petWin || petWin.isDestroyed()) return;
     if (latestSnapshot?.config.lockPosition) return;
     const cursor = screen.getCursorScreenPoint();
+    const scale = latestSnapshot?.config.scale ?? 1;
+    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
     const bounds = petWin.getBounds();
-    dragOffsetX = cursor.x - bounds.x;
-    dragOffsetY = cursor.y - bounds.y;
+    const petCenter = getPetCenterFromWindow(
+      bounds.x,
+      bounds.y,
+      width,
+      height,
+      scale,
+      currentLayoutHint,
+    );
+    dragPetOffsetX = cursor.x - petCenter.cx;
+    dragPetOffsetY = cursor.y - petCenter.cy;
     isDragging = true;
     lastDragActivityTs = Date.now();
   });
@@ -755,7 +869,19 @@ function registerIpcHandlers(): void {
     const cursor = screen.getCursorScreenPoint();
     const scale = latestSnapshot?.config.scale ?? 1;
     const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
-    setPetBoundsSafe(cursor.x - dragOffsetX, cursor.y - dragOffsetY, width, height);
+    const desiredCx = cursor.x - dragPetOffsetX;
+    const desiredCy = cursor.y - dragPetOffsetY;
+    const solved = solvePetLayout(
+      desiredCx,
+      desiredCy,
+      width,
+      height,
+      scale,
+      isActiveDshPet(),
+      false,
+    );
+    setPetBoundsSafe(solved.x, solved.y, width, height);
+    sendLayoutHint(solved.layout);
   });
 
   ipcMain.handle('agy:drag-end', () => commitPosition());
@@ -777,7 +903,25 @@ function registerIpcHandlers(): void {
     const scale = latestSnapshot?.config.scale ?? 1;
     const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
     const bounds = petWin.getBounds();
-    setPetBoundsSafe(bounds.x + dx, bounds.y + dy, width, height);
+    const petCenter = getPetCenterFromWindow(
+      bounds.x,
+      bounds.y,
+      width,
+      height,
+      scale,
+      currentLayoutHint,
+    );
+    const solved = solvePetLayout(
+      petCenter.cx + dx,
+      petCenter.cy + dy,
+      width,
+      height,
+      scale,
+      isActiveDshPet(),
+      false,
+    );
+    setPetBoundsSafe(solved.x, solved.y, width, height);
+    sendLayoutHint(solved.layout);
   });
 
   ipcMain.handle('agy:pet-commit-position', () => commitPosition());

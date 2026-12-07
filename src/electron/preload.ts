@@ -15,7 +15,8 @@ export interface CursorVector {
 
 export interface LayoutHint {
   bubblePlacement: 'top' | 'bottom';
-  bubbleAlign: 'left' | 'center' | 'right';
+  petOffsetX: number;
+  bubbleOffsetX: number;
 }
 
 const bridge = {

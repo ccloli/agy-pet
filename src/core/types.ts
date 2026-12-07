@@ -54,6 +54,7 @@ export interface PetRecord {
 export interface WindowPosition {
   x: number;
   y: number;
+  petOffsetX?: number;
 }
 
 export interface AppConfig {
