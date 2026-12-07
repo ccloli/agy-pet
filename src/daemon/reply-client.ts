@@ -1,5 +1,6 @@
+import { resolveLocale, t } from '../core/i18n.ts';
 import { readJsonIfExists, replyBridgeInfoPath } from '../core/paths.ts';
-import type { ReplyBridgeInfo } from '../core/types.ts';
+import type { Locale, ReplyBridgeInfo } from '../core/types.ts';
 
 export async function probeReplyBridge(
   env: NodeJS.ProcessEnv = process.env,
@@ -55,12 +56,13 @@ export async function sendReplyViaBridge(
   conversationId: string,
   text: string,
   env: NodeJS.ProcessEnv = process.env,
+  locale: Locale = resolveLocale('auto'),
 ): Promise<{ ok: boolean; error?: string }> {
   const info = await probeReplyBridge(env);
   if (!info) {
     return {
       ok: false,
-      error: '未检测到 reply-bridge Sidecar，请在 Antigravity 设置中启用 Agy Pet Reply Bridge',
+      error: t(locale, 'err.replyBridgeMissing'),
     };
   }
   try {
@@ -75,13 +77,16 @@ export async function sendReplyViaBridge(
     });
     const body = (await resp.json()) as { ok?: boolean; error?: string };
     if (!resp.ok || !body.ok) {
-      return { ok: false, error: body.error || `回复发送失败 (HTTP ${resp.status})` };
+      return {
+        ok: false,
+        error: body.error || t(locale, 'err.replySendFailed', { status: resp.status }),
+      };
     }
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : '无法连接 reply-bridge',
+      error: err instanceof Error ? err.message : t(locale, 'err.replyBridgeConnectFailed'),
     };
   }
 }

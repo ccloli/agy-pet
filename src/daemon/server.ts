@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, resolve } from 'node:path';
 import { loadConfig, saveConfig } from '../core/config.ts';
 import { fetchGalleryIndex, installGalleryPet } from '../core/gallery.ts';
+import { resolveLocale, t } from '../core/i18n.ts';
 import { appendLog } from '../core/logger.ts';
 import {
   managedPetsDir,
@@ -161,9 +162,11 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
   const tokenBuf = Buffer.from(token);
 
   let config: AppConfig = loadConfig(options.dataDir);
+  const currentLocale = () => resolveLocale(config.language);
   const store = new SessionStateStore({
     bubbleDurationMs: config.bubbleDurationMs,
     autoHideDoneBubble: config.autoHideDoneBubble,
+    locale: currentLocale(),
   });
   const titleResolver = new ConversationTitleResolver(env);
   let pets: PetRecord[] = discoverAllPets({
@@ -396,7 +399,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         const id = (body.petId ?? '').trim();
         const found = pets.find((p) => p.id === id || p.slug === id);
         if (!found) {
-          sendJson(res, 404, { ok: false, error: `未找到宠物: ${id}` });
+          sendJson(res, 404, { ok: false, error: t(currentLocale(), 'err.petNotFound', { id }) });
           return;
         }
         config = saveConfig(options.dataDir, { activePetId: found.id });
@@ -408,7 +411,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       if (pathname === '/api/pets/import' && method === 'POST') {
         const body = await readJsonBody<{ path?: string; activate?: boolean }>(req);
         if (!body.path || typeof body.path !== 'string') {
-          sendJson(res, 400, { ok: false, error: '缺少导入路径' });
+          sendJson(res, 400, { ok: false, error: t(currentLocale(), 'err.missingImportPath') });
           return;
         }
         const imported = importPetFromPath(options.dataDir, body.path);
@@ -425,7 +428,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         const petId = decodeURIComponent(pathname.slice('/api/pets/'.length));
         const target = pets.find((p) => p.id === petId);
         if (!target) {
-          sendJson(res, 404, { ok: false, error: '宠物不存在' });
+          sendJson(res, 404, { ok: false, error: t(currentLocale(), 'err.petMissing') });
           return;
         }
         deleteManagedPet(options.dataDir, target);
@@ -472,6 +475,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         config = saveConfig(options.dataDir, patch);
         store.setBubbleDurationMs(config.bubbleDurationMs);
         store.setAutoHideDoneBubble(config.autoHideDoneBubble);
+        store.setLocale(currentLocale());
         if (discoveryChanged) rescanPets();
         broadcastSnapshot();
         sendJson(res, 200, { ok: true, config });
@@ -489,14 +493,14 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         const text = (body.text ?? '').trim();
         const convId = (body.conversationId ?? store.getDisplayState().conversationId ?? '').trim();
         if (!text) {
-          sendJson(res, 400, { ok: false, error: '回复内容不能为空' });
+          sendJson(res, 400, { ok: false, error: t(currentLocale(), 'err.emptyReply') });
           return;
         }
         if (!convId || convId === 'default') {
-          sendJson(res, 400, { ok: false, error: '当前没有可回复的会话 ID' });
+          sendJson(res, 400, { ok: false, error: t(currentLocale(), 'err.noConversationId') });
           return;
         }
-        const result = await sendReplyViaBridge(convId, text, env);
+        const result = await sendReplyViaBridge(convId, text, env, currentLocale());
         if (result.ok) {
           store.markReplied(convId, text);
           broadcastSnapshot();

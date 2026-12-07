@@ -18,15 +18,16 @@
         <img class="brand-logo" src="./logo.svg" width="28" height="28" alt="" draggable="false" />
         <div class="brand-copy">
           <h1>Agy Pet</h1>
-          <span class="brand-sub">桌面悬浮伴侣</span>
+          <span class="brand-sub" data-i18n="app.brandSub">桌面悬浮伴侣</span>
         </div>
       </div>
-      <nav class="tabs" role="tablist" aria-label="功能分区">
+      <nav class="tabs" role="tablist" data-i18n-aria="tabs.ariaLabel" aria-label="功能分区">
         <button
           type="button"
           role="tab"
           class="tab is-active"
           data-tab="pets"
+          data-i18n="tabs.pets"
           aria-controls="panel-pets"
           aria-selected="true"
         >
@@ -37,6 +38,7 @@
           role="tab"
           class="tab"
           data-tab="gallery"
+          data-i18n="tabs.gallery"
           aria-controls="panel-gallery"
           aria-selected="false"
         >
@@ -47,6 +49,7 @@
           role="tab"
           class="tab"
           data-tab="settings"
+          data-i18n="tabs.settings"
           aria-controls="panel-settings"
           aria-selected="false"
         >
@@ -61,15 +64,30 @@
       <!-- Tab 1: My Pets -->
       <section class="panel" id="panel-pets" role="tabpanel">
         <div class="toolbar">
-          <button type="button" class="btn primary" id="btn-import-folder">导入文件夹</button>
-          <button type="button" class="btn" id="btn-import-file">导入 Zip / 精灵图</button>
-          <button type="button" class="btn" id="btn-open-folder">打开宠物目录</button>
-          <button type="button" class="btn" id="btn-rescan">重新扫描</button>
+          <button
+            type="button"
+            class="btn primary"
+            id="btn-import-folder"
+            data-i18n="pets.importFolder"
+          >
+            导入文件夹
+          </button>
+          <button type="button" class="btn" id="btn-import-file" data-i18n="pets.importFile">
+            导入 Zip / 精灵图
+          </button>
+          <button type="button" class="btn" id="btn-open-folder" data-i18n="pets.openFolder">
+            打开宠物目录
+          </button>
+          <button type="button" class="btn" id="btn-rescan" data-i18n="pets.rescan">
+            重新扫描
+          </button>
         </div>
 
         <div class="dropzone" id="dropzone">
-          <p class="dropzone-title">拖拽本地宠物资源包到此处即可导入</p>
-          <p class="dropzone-sub">
+          <p class="dropzone-title" data-i18n="pets.dropzoneTitle">
+            拖拽本地宠物资源包到此处即可导入
+          </p>
+          <p class="dropzone-sub" data-i18n="pets.dropzoneSub">
             兼容 Codex Pets（文件夹 / .zip / 单张 .webp 或 .png 精灵图）以及 dsh-pet
             素材包（config.jsonc + .webm）
           </p>
@@ -77,8 +95,8 @@
 
         <div class="pet-grid" id="pet-grid"></div>
         <div class="empty-state" id="pets-empty" hidden>
-          <p>还没有可用的宠物素材。</p>
-          <p class="muted">
+          <p data-i18n="pets.emptyTitle">还没有可用的宠物素材。</p>
+          <p class="muted" data-i18n="pets.emptySub">
             你可以点击上方按钮导入本地 Codex Pets / dsh-pet 资源包，或切换到「社区画廊」一键安装。
           </p>
         </div>
@@ -91,12 +109,21 @@
             type="search"
             class="search-input"
             id="gallery-search"
+            data-i18n-placeholder="gallery.searchPlaceholder"
+            data-i18n-aria="gallery.searchAria"
             placeholder="搜索社区 Codex Pets（中文名 / 英文名 / 作者）…"
             aria-label="搜索社区宠物"
           />
-          <button type="button" class="btn primary" id="btn-gallery-search">搜索</button>
+          <button
+            type="button"
+            class="btn primary"
+            id="btn-gallery-search"
+            data-i18n="gallery.search"
+          >
+            搜索
+          </button>
         </div>
-        <p class="muted hint-line">
+        <p class="muted hint-line" data-i18n="gallery.hint">
           直接下载到插件托管目录（无需安装 Codex），安装后即可在「我的宠物」中切换或删除。
         </p>
         <div class="pet-grid" id="gallery-grid"></div>
@@ -107,14 +134,32 @@
       <section class="panel" id="panel-settings" role="tabpanel" hidden>
         <div class="settings-card">
           <div class="card-head">
-            <h2>显示与交互</h2>
+            <h2 data-i18n="settings.displayHeading">显示与交互</h2>
           </div>
 
           <div class="settings-group">
+            <label class="setting-row" for="cfg-language">
+              <span class="setting-text">
+                <span class="setting-title" data-i18n="settings.languageTitle">界面语言</span>
+                <span class="setting-desc" data-i18n="settings.languageDesc">
+                  立即切换管理窗口、菜单与状态提示的显示语言
+                </span>
+              </span>
+              <select class="setting-select" id="cfg-language" name="language">
+                <option value="auto" data-i18n="settings.languageAuto">跟随系统</option>
+                <option value="zh-CN">简体中文</option>
+                <option value="zh-TW">繁體中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+              </select>
+            </label>
+
             <label class="setting-row" for="cfg-scale">
               <span class="setting-text">
-                <span class="setting-title">缩放比例</span>
-                <span class="setting-desc">等比调整桌面悬浮宠物的尺寸</span>
+                <span class="setting-title" data-i18n="settings.scaleTitle">缩放比例</span>
+                <span class="setting-desc" data-i18n="settings.scaleDesc">
+                  等比调整桌面悬浮宠物的尺寸
+                </span>
               </span>
               <span class="slider-control">
                 <input type="range" id="cfg-scale" min="0.5" max="2" step="0.05" value="1" />
@@ -124,8 +169,10 @@
 
             <label class="setting-row" for="cfg-opacity">
               <span class="setting-text">
-                <span class="setting-title">窗口透明度</span>
-                <span class="setting-desc">降低不透明度以减少对底部内容的遮挡</span>
+                <span class="setting-title" data-i18n="settings.opacityTitle">窗口透明度</span>
+                <span class="setting-desc" data-i18n="settings.opacityDesc">
+                  降低不透明度以减少对底部内容的遮挡
+                </span>
               </span>
               <span class="slider-control">
                 <input type="range" id="cfg-opacity" min="0.3" max="1" step="0.05" value="1" />
@@ -135,8 +182,12 @@
 
             <label class="setting-row" for="cfg-bubble-sec">
               <span class="setting-text">
-                <span class="setting-title">完成 / 异常气泡停留时长</span>
-                <span class="setting-desc">开启自动隐藏或发生异常时，提醒气泡保持显示的秒数</span>
+                <span class="setting-title" data-i18n="settings.bubbleSecTitle">
+                  完成 / 异常气泡停留时长
+                </span>
+                <span class="setting-desc" data-i18n="settings.bubbleSecDesc">
+                  开启自动隐藏或发生异常时，提醒气泡保持显示的秒数
+                </span>
               </span>
               <span class="slider-control">
                 <input type="range" id="cfg-bubble-sec" min="3" max="60" step="1" value="12" />
@@ -148,40 +199,52 @@
           <div class="settings-group">
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">显示桌面悬浮宠</span>
-                <span class="setting-desc">控制悬浮桌宠窗口在桌面上的显示与隐藏</span>
+                <span class="setting-title" data-i18n="settings.visibleTitle">显示桌面悬浮宠</span>
+                <span class="setting-desc" data-i18n="settings.visibleDesc">
+                  控制悬浮桌宠窗口在桌面上的显示与隐藏
+                </span>
               </span>
               <input type="checkbox" role="switch" class="toggle-switch" id="cfg-visible" />
             </label>
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">始终置顶显示</span>
-                <span class="setting-desc">让桌宠保持在其他应用窗口上方</span>
+                <span class="setting-title" data-i18n="settings.topTitle">始终置顶显示</span>
+                <span class="setting-desc" data-i18n="settings.topDesc">
+                  让桌宠保持在其他应用窗口上方
+                </span>
               </span>
               <input type="checkbox" role="switch" class="toggle-switch" id="cfg-top" />
             </label>
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">锁定宠物位置</span>
-                <span class="setting-desc">禁止左键拖拽移动桌宠，避免误触位移</span>
+                <span class="setting-title" data-i18n="settings.lockTitle">锁定宠物位置</span>
+                <span class="setting-desc" data-i18n="settings.lockDesc">
+                  禁止左键拖拽移动桌宠，避免误触位移
+                </span>
               </span>
               <input type="checkbox" role="switch" class="toggle-switch" id="cfg-lock" />
             </label>
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">展示 Agent 状态提醒气泡</span>
-                <span class="setting-desc">实时呈现多会话的思考、执行、等待确认与完成摘要</span>
+                <span class="setting-title" data-i18n="settings.bubbleTitle">
+                  展示 Agent 状态提醒气泡
+                </span>
+                <span class="setting-desc" data-i18n="settings.bubbleDesc">
+                  实时呈现多会话的思考、执行、等待确认与完成摘要
+                </span>
               </span>
               <input type="checkbox" role="switch" class="toggle-switch" id="cfg-bubble" />
             </label>
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">任务完成后自动隐藏气泡</span>
-                <span class="setting-desc">
+                <span class="setting-title" data-i18n="settings.autoHideDoneTitle">
+                  任务完成后自动隐藏气泡
+                </span>
+                <span class="setting-desc" data-i18n="settings.autoHideDoneDesc">
                   关闭时完成气泡常驻至点击确认或关闭，桌宠庆祝结束后自动恢复待机
                 </span>
               </span>
@@ -190,8 +253,10 @@
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">跟随鼠标指针注视</span>
-                <span class="setting-desc">
+                <span class="setting-title" data-i18n="settings.cursorLookTitle">
+                  跟随鼠标指针注视
+                </span>
+                <span class="setting-desc" data-i18n="settings.cursorLookDesc">
                   仅 Codex v2 生效；收到 Computer Use 虚拟指针坐标时优先注视目标
                 </span>
               </span>
@@ -200,8 +265,10 @@
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">启用 dsh-pet 随机丰富动作</span>
-                <span class="setting-desc">
+                <span class="setting-title" data-i18n="settings.dshRandomTitle">
+                  启用 dsh-pet 随机丰富动作
+                </span>
+                <span class="setting-desc" data-i18n="settings.dshRandomDesc">
                   待机按权重插播分类动作、工作/点击多候选轮换；关闭则固定播放各槽位第 1 个动画
                 </span>
               </span>
@@ -212,24 +279,34 @@
 
         <div class="settings-card">
           <div class="card-head">
-            <h2>外部资源目录自动发现（只读复用）</h2>
+            <h2 data-i18n="settings.discoveryHeading">外部资源目录自动发现（只读复用）</h2>
           </div>
 
           <div class="settings-group">
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">自动扫描 Codex 宠物目录</span>
-                <span class="setting-desc">只读发现本地 <code>~/.codex/pets</code> 中的角色</span>
+                <span class="setting-title" data-i18n="settings.discoverCodexTitle">
+                  自动扫描 Codex 宠物目录
+                </span>
+                <span class="setting-desc">
+                  <span data-i18n="settings.discoverCodexDescPrefix">只读发现本地 </span>
+                  <code>~/.codex/pets</code>
+                  <span data-i18n="settings.discoverCodexDescSuffix"> 中的角色</span>
+                </span>
               </span>
               <input type="checkbox" role="switch" class="toggle-switch" id="cfg-discover-codex" />
             </label>
 
             <label class="setting-toggle">
               <span class="setting-text">
-                <span class="setting-title">自动扫描 dsh-pet 目录</span>
-                <span class="setting-desc"
-                  >只读发现本地 <code>~/.dsh/dsh-pet</code> 中的素材包</span
-                >
+                <span class="setting-title" data-i18n="settings.discoverDshTitle">
+                  自动扫描 dsh-pet 目录
+                </span>
+                <span class="setting-desc">
+                  <span data-i18n="settings.discoverDshDescPrefix">只读发现本地 </span>
+                  <code>~/.dsh/dsh-pet</code>
+                  <span data-i18n="settings.discoverDshDescSuffix"> 中的素材包</span>
+                </span>
               </span>
               <input type="checkbox" role="switch" class="toggle-switch" id="cfg-discover-dsh" />
             </label>
@@ -237,8 +314,17 @@
 
           <div class="custom-dsh-section">
             <div class="custom-dsh-head">
-              <span class="muted">额外本地 dsh-pet 目录（只读链接，不复制大文件）</span>
-              <button type="button" class="btn small" id="btn-add-dsh-dir">添加目录</button>
+              <span class="muted" data-i18n="settings.customDshHint">
+                额外本地 dsh-pet 目录（只读链接，不复制大文件）
+              </span>
+              <button
+                type="button"
+                class="btn small"
+                id="btn-add-dsh-dir"
+                data-i18n="settings.addDir"
+              >
+                添加目录
+              </button>
             </div>
             <ul class="path-list" id="custom-dsh-list"></ul>
           </div>
@@ -246,13 +332,19 @@
 
         <div class="settings-card">
           <div class="card-head">
-            <h2>气泡文字回复（Reply Bridge Sidecar）</h2>
-            <span class="status-pill" id="reply-bridge-status">检测中…</span>
+            <h2 data-i18n="settings.replyHeading">气泡文字回复（Reply Bridge Sidecar）</h2>
+            <span class="status-pill" id="reply-bridge-status" data-i18n="settings.replyChecking">
+              检测中…
+            </span>
           </div>
           <p class="muted card-note">
-            启用本插件内置的 <code>Agy Pet Reply Bridge</code> Sidecar（仅 Antigravity
-            App）后，任务完成时的宠物气泡支持一键展开文字回复框，回车即可直接向对应会话继续发消息。未启用时默认保持纯提醒
-            + 点击切回主窗口模式。
+            <span data-i18n="settings.replyNotePrefix">启用本插件内置的 </span>
+            <code>Agy Pet Reply Bridge</code>
+            <span data-i18n="settings.replyNoteSuffix">
+              Sidecar（仅 Antigravity
+              App）后，任务完成时的宠物气泡支持一键展开文字回复框，回车即可直接向对应会话继续发消息。未启用时默认保持纯提醒
+              + 点击切回主窗口模式。
+            </span>
           </p>
         </div>
       </section>
@@ -260,11 +352,15 @@
 
     <!-- Native modal dialog for destructive pet deletion -->
     <dialog id="confirm-delete-dialog" aria-labelledby="confirm-delete-title">
-      <h1 id="confirm-delete-title">删除已托管的宠物？</h1>
+      <h1 id="confirm-delete-title" data-i18n="dialog.deleteTitle">删除已托管的宠物？</h1>
       <p id="confirm-delete-desc" class="muted"></p>
       <form method="dialog" class="dialog-actions">
-        <button type="submit" value="cancel" class="btn" autofocus>取消</button>
-        <button type="submit" value="delete" class="btn danger">确认删除</button>
+        <button type="submit" value="cancel" class="btn" autofocus data-i18n="dialog.cancel">
+          取消
+        </button>
+        <button type="submit" value="delete" class="btn danger" data-i18n="dialog.confirmDelete">
+          确认删除
+        </button>
       </form>
     </dialog>
 

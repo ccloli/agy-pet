@@ -9,7 +9,14 @@ import {
   shouldRotateDshClip,
   type DshOneShotReason,
 } from '../core/dsh-playback.ts';
-import type { DaemonSnapshot, PetRecord, PetState, SessionBubbleItem } from '../core/types.ts';
+import { resolveLocale, t, type MessageKey } from '../core/i18n.ts';
+import type {
+  DaemonSnapshot,
+  Locale,
+  PetRecord,
+  PetState,
+  SessionBubbleItem,
+} from '../core/types.ts';
 import type { CursorVector } from '../electron/preload.ts';
 
 const shellEl = document.getElementById('pet-shell') as HTMLElement;
@@ -38,6 +45,20 @@ let daemonToken = '';
 let platform: NodeJS.Platform = 'win32';
 let snapshot: DaemonSnapshot | null = null;
 let currentPet: PetRecord | null = null;
+let currentLocale: Locale = resolveLocale('auto', navigator.language);
+
+function tr(key: MessageKey, vars?: Record<string, string | number>): string {
+  return t(currentLocale, key, vars);
+}
+
+function applyPetTranslations(locale: Locale): void {
+  currentLocale = locale;
+  document.documentElement.lang = locale;
+  bubbleStackEl.setAttribute('aria-label', tr('pet.bubbleStackAria'));
+  stageEl.setAttribute('aria-label', tr('pet.stageAria'));
+  const emptySub = emptyBadgeEl.querySelector('.empty-sub');
+  if (emptySub) emptySub.textContent = tr('pet.emptySub');
+}
 
 interface BubbleCardRefs {
   conversationId: string;
@@ -866,8 +887,8 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'bubble-close';
-  closeBtn.setAttribute('aria-label', '关闭提醒气泡');
-  closeBtn.title = '关闭气泡';
+  closeBtn.setAttribute('aria-label', tr('pet.closeBubbleAria'));
+  closeBtn.title = tr('pet.closeBubbleTitle');
   closeBtn.textContent = '×';
 
   summaryEl.append(statusDot, titleEl, closeBtn);
@@ -877,13 +898,13 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
 
   const detailEl = document.createElement('p');
   detailEl.className = 'bubble-detail';
-  detailEl.title = '点击切回 Antigravity 窗口';
+  detailEl.title = tr('pet.clickToFocus');
 
   const replyTriggerBtn = document.createElement('button');
   replyTriggerBtn.type = 'button';
   replyTriggerBtn.className = 'reply-overlay-btn';
   replyTriggerBtn.hidden = true;
-  replyTriggerBtn.textContent = '回复';
+  replyTriggerBtn.textContent = tr('pet.replyBtn');
 
   const replyFormEl = document.createElement('form');
   replyFormEl.className = 'reply-form';
@@ -892,9 +913,9 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   const replyInputEl = document.createElement('input');
   replyInputEl.type = 'text';
   replyInputEl.className = 'reply-input';
-  replyInputEl.placeholder = '输入回复，回车发送，Esc 取消…';
+  replyInputEl.placeholder = tr('pet.replyPlaceholder');
   replyInputEl.autocomplete = 'off';
-  replyInputEl.setAttribute('aria-label', '回复该 Antigravity 会话');
+  replyInputEl.setAttribute('aria-label', tr('pet.replyInputAria'));
   replyFormEl.appendChild(replyInputEl);
 
   const replyErrorEl = document.createElement('p');
@@ -956,7 +977,7 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   });
 
   detailsEl.addEventListener('toggle', () => {
-    summaryEl.title = detailsEl.open ? '点击切回 Antigravity 窗口' : '点击展开该会话状态';
+    summaryEl.title = detailsEl.open ? tr('pet.clickToFocus') : tr('pet.clickToExpand');
     if (!syncingStack && detailsEl.open) {
       userPinnedConvId = convId;
       if (replyOpenConvId && replyOpenConvId !== convId) {
@@ -1031,11 +1052,12 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
         closeReplyForCard(convId);
         if (snapshot) syncBubble(snapshot);
       } else {
-        replyErrorEl.textContent = typeof res.error === 'string' ? res.error : '发送失败';
+        replyErrorEl.textContent =
+          typeof res.error === 'string' ? res.error : tr('pet.replyFailed');
         replyErrorEl.hidden = false;
       }
     } catch {
-      replyErrorEl.textContent = '发送失败，请检查 reply-bridge 状态';
+      replyErrorEl.textContent = tr('pet.replyBridgeError');
       replyErrorEl.hidden = false;
     } finally {
       replyInputEl.disabled = false;
@@ -1048,15 +1070,21 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
 function updateBubbleCard(refs: BubbleCardRefs, item: SessionBubbleItem, isOpen: boolean): void {
   refs.lastItem = item;
   refs.detailsEl.dataset.state = item.state;
-  const resolvedTitle = item.title || '对话';
+  const resolvedTitle = item.title || tr('pet.defaultConvTitle');
   refs.titleEl.textContent = resolvedTitle;
   refs.titleEl.title = resolvedTitle;
   refs.detailEl.textContent = item.detail;
+  refs.detailEl.title = tr('pet.clickToFocus');
+  refs.closeBtn.setAttribute('aria-label', tr('pet.closeBubbleAria'));
+  refs.closeBtn.title = tr('pet.closeBubbleTitle');
+  refs.replyTriggerBtn.textContent = tr('pet.replyBtn');
+  refs.replyInputEl.placeholder = tr('pet.replyPlaceholder');
+  refs.replyInputEl.setAttribute('aria-label', tr('pet.replyInputAria'));
 
   if (refs.detailsEl.open !== isOpen) {
     refs.detailsEl.open = isOpen;
   }
-  refs.summaryEl.title = refs.detailsEl.open ? '点击切回 Antigravity 窗口' : '点击展开该会话状态';
+  refs.summaryEl.title = refs.detailsEl.open ? tr('pet.clickToFocus') : tr('pet.clickToExpand');
 
   const isReplyingHere = replyOpenConvId === refs.conversationId;
   const canShowReply =
@@ -1156,6 +1184,7 @@ function syncBubble(snap: DaemonSnapshot): void {
 
 function applySnapshot(next: DaemonSnapshot): void {
   snapshot = next;
+  applyPetTranslations(resolveLocale(next.config.language, navigator.language));
   syncPetAsset(next);
   syncBubble(next);
 }
@@ -1345,6 +1374,7 @@ function animationLoop(ts: number): void {
 }
 
 async function boot(): Promise<void> {
+  applyPetTranslations(currentLocale);
   const conn = await window.agyPetBridge.getConnection();
   daemonUrl = conn.daemonUrl;
   daemonToken = conn.daemonToken;

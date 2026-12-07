@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { resolveLocale, t } from './i18n.ts';
 import type {
   DisplayState,
   HookPayload,
+  Locale,
   LookTarget,
   PetState,
   SessionBubbleItem,
@@ -109,7 +111,8 @@ function pickArgPath(args: Record<string, unknown> | undefined): string {
 
 function describeToolAction(
   toolName: string,
-  args?: Record<string, unknown>,
+  args: Record<string, unknown> | undefined,
+  locale: Locale,
 ): {
   state: PetState;
   title: string;
@@ -119,7 +122,7 @@ function describeToolAction(
   const normalized = toolName.toLowerCase();
 
   if (WAITING_TOOLS.has(normalized)) {
-    let questionPreview = '有选择题需要你确认';
+    let questionPreview = t(locale, 'state.waitingDetail');
     const questions = args?.questions;
     if (Array.isArray(questions) && questions.length > 0) {
       const first = questions[0] as { question?: unknown } | undefined;
@@ -129,7 +132,7 @@ function describeToolAction(
     }
     return {
       state: 'waiting',
-      title: '等你确认',
+      title: t(locale, 'state.waitingTitle'),
       detail: questionPreview,
       needsWindowFocus: true,
     };
@@ -139,8 +142,8 @@ function describeToolAction(
     const file = pickArgPath(args);
     return {
       state: 'review',
-      title: '查阅代码',
-      detail: file ? `正在查看 ${file}` : '正在查阅文件与代码',
+      title: t(locale, 'state.reviewTitle'),
+      detail: file ? t(locale, 'state.reviewFile', { file }) : t(locale, 'state.reviewGeneric'),
       needsWindowFocus: false,
     };
   }
@@ -150,8 +153,10 @@ function describeToolAction(
     const shortCmd = cmd ? truncate(cmd, 42) : '';
     return {
       state: 'working',
-      title: '运行命令',
-      detail: shortCmd ? `执行 ${shortCmd}` : '正在执行终端命令',
+      title: t(locale, 'state.runCmdTitle'),
+      detail: shortCmd
+        ? t(locale, 'state.runCmdDetail', { cmd: shortCmd })
+        : t(locale, 'state.runCmdGeneric'),
       needsWindowFocus: false,
     };
   }
@@ -160,8 +165,8 @@ function describeToolAction(
     const file = pickArgPath(args);
     return {
       state: 'working',
-      title: '编辑文件',
-      detail: file ? `正在修改 ${file}` : '正在编写代码',
+      title: t(locale, 'state.editTitle'),
+      detail: file ? t(locale, 'state.editFile', { file }) : t(locale, 'state.editGeneric'),
       needsWindowFocus: false,
     };
   }
@@ -169,16 +174,18 @@ function describeToolAction(
   if (normalized === 'search_web' || normalized.includes('browser')) {
     return {
       state: 'working',
-      title: '查阅资料',
-      detail: '正在搜索或操作浏览器',
+      title: t(locale, 'state.webTitle'),
+      detail: t(locale, 'state.webGeneric'),
       needsWindowFocus: false,
     };
   }
 
   return {
     state: 'working',
-    title: '执行中',
-    detail: toolName ? `正在调用 ${truncate(toolName, 32)}` : '正在执行工具',
+    title: t(locale, 'state.workingTitle'),
+    detail: toolName
+      ? t(locale, 'state.workingTool', { tool: truncate(toolName, 32) })
+      : t(locale, 'state.workingGeneric'),
     needsWindowFocus: false,
   };
 }
@@ -313,6 +320,7 @@ export function readLatestTranscriptSummary(
 export interface SessionStateStoreOptions {
   bubbleDurationMs?: number;
   autoHideDoneBubble?: boolean;
+  locale?: Locale;
   now?: () => number;
 }
 
@@ -323,13 +331,19 @@ export class SessionStateStore {
   private readonly ignoredConversations = new Set<string>();
   private bubbleDurationMs: number;
   private autoHideDoneBubble: boolean;
+  private locale: Locale;
   private readonly now: () => number;
   private version = 1;
 
   constructor(options: SessionStateStoreOptions = {}) {
     this.bubbleDurationMs = options.bubbleDurationMs ?? 12_000;
     this.autoHideDoneBubble = options.autoHideDoneBubble ?? false;
+    this.locale = options.locale ?? resolveLocale('auto');
     this.now = options.now ?? (() => Date.now());
+  }
+
+  setLocale(locale: Locale): void {
+    this.locale = locale;
   }
 
   setBubbleDurationMs(ms: number): void {
@@ -452,8 +466,15 @@ export class SessionStateStore {
         this.sessions.set(conversationId, {
           conversationId,
           state: 'idle',
-          title: this.resolveTitle(conversationId, payload, '新会话', prev?.title),
-          detail: workspaceName ? `已连接 ${workspaceName}` : '随时待命',
+          title: this.resolveTitle(
+            conversationId,
+            payload,
+            t(this.locale, 'state.newSession'),
+            prev?.title,
+          ),
+          detail: workspaceName
+            ? t(this.locale, 'state.connectedWorkspace', { workspace: workspaceName })
+            : t(this.locale, 'state.ready'),
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
           canReply: false,
@@ -472,11 +493,16 @@ export class SessionStateStore {
         const detail =
           prev && prev.state !== 'idle' && prev.state !== 'done' && prev.detail
             ? prev.detail
-            : '正在思考中…';
+            : t(this.locale, 'state.thinkingDetail');
         this.sessions.set(conversationId, {
           conversationId,
           state: 'thinking',
-          title: this.resolveTitle(conversationId, payload, '思考中', prev?.title),
+          title: this.resolveTitle(
+            conversationId,
+            payload,
+            t(this.locale, 'state.thinkingTitle'),
+            prev?.title,
+          ),
           detail,
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
@@ -493,7 +519,7 @@ export class SessionStateStore {
 
       case 'PreToolUse': {
         const toolName = payload.toolCall?.name ?? '';
-        const info = describeToolAction(toolName, payload.toolCall?.args);
+        const info = describeToolAction(toolName, payload.toolCall?.args, this.locale);
         const toolLook = extractVirtualCursorTarget(toolName, payload.toolCall?.args, ts);
         this.sessions.set(conversationId, {
           conversationId,
@@ -521,7 +547,12 @@ export class SessionStateStore {
           this.sessions.set(conversationId, {
             conversationId,
             state: 'error',
-            title: this.resolveTitle(conversationId, payload, '工具执行出错', prev?.title),
+            title: this.resolveTitle(
+              conversationId,
+              payload,
+              t(this.locale, 'state.toolErrorTitle'),
+              prev?.title,
+            ),
             detail: truncate(err, 90),
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
@@ -534,18 +565,18 @@ export class SessionStateStore {
           });
         } else {
           const info = toolName
-            ? describeToolAction(toolName, payload.toolCall?.args)
+            ? describeToolAction(toolName, payload.toolCall?.args, this.locale)
             : {
                 state: 'thinking' as PetState,
-                title: '整理结果',
-                detail: prev?.detail || '正在处理工具返回…',
+                title: t(this.locale, 'state.toolResultTitle'),
+                detail: prev?.detail || t(this.locale, 'state.toolResultGeneric'),
                 needsWindowFocus: false,
               };
           this.sessions.set(conversationId, {
             conversationId,
             state: info.state === 'waiting' ? 'thinking' : info.state,
             title: this.resolveTitle(conversationId, payload, info.title, prev?.title),
-            detail: info.state === 'waiting' ? '已收到答复，继续处理…' : info.detail,
+            detail: info.state === 'waiting' ? t(this.locale, 'state.waitingResumed') : info.detail,
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
             canReply: false,
@@ -571,8 +602,13 @@ export class SessionStateStore {
         this.sessions.set(conversationId, {
           conversationId,
           state: 'thinking',
-          title: this.resolveTitle(conversationId, payload, '对话中', prev?.title),
-          detail: interimReply || prev?.detail || '正在思考中…',
+          title: this.resolveTitle(
+            conversationId,
+            payload,
+            t(this.locale, 'state.chattingTitle'),
+            prev?.title,
+          ),
+          detail: interimReply || prev?.detail || t(this.locale, 'state.thinkingDetail'),
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
           canReply: false,
@@ -603,11 +639,17 @@ export class SessionStateStore {
 
         if (isError) {
           const detail =
-            (typeof payload.error === 'string' && payload.error.trim()) || `任务中断 (${reason})`;
+            (typeof payload.error === 'string' && payload.error.trim()) ||
+            t(this.locale, 'state.interruptedReason', { reason });
           this.sessions.set(conversationId, {
             conversationId,
             state: 'error',
-            title: this.resolveTitle(conversationId, payload, '执行异常', prev?.title),
+            title: this.resolveTitle(
+              conversationId,
+              payload,
+              t(this.locale, 'state.errorTitle'),
+              prev?.title,
+            ),
             detail: truncate(detail, 120),
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: true,
@@ -625,8 +667,13 @@ export class SessionStateStore {
           this.sessions.set(conversationId, {
             conversationId,
             state: 'done',
-            title: this.resolveTitle(conversationId, payload, '对话', prev?.title),
-            detail: latestReply || prev?.detail || '等待你的下一条消息',
+            title: this.resolveTitle(
+              conversationId,
+              payload,
+              t(this.locale, 'pet.defaultConvTitle'),
+              prev?.title,
+            ),
+            detail: latestReply || prev?.detail || t(this.locale, 'state.doneDefaultDetail'),
             workspaceName: workspaceName || prev?.workspaceName || '',
             needsWindowFocus: false,
             canReply: true,
@@ -659,8 +706,8 @@ export class SessionStateStore {
         this.authoritativeTitles.get(conversationId) ||
         this.fallbackTitles.get(conversationId) ||
         prev?.title ||
-        '对话',
-      detail: '正在思考中…',
+        t(this.locale, 'pet.defaultConvTitle'),
+      detail: t(this.locale, 'state.thinkingDetail'),
       workspaceName: prev?.workspaceName ?? '',
       needsWindowFocus: false,
       canReply: false,

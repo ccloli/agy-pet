@@ -1,5 +1,8 @@
 export type PetState = 'idle' | 'thinking' | 'working' | 'review' | 'waiting' | 'done' | 'error';
 
+export type Locale = 'zh-CN' | 'zh-TW' | 'en' | 'ja';
+export type AppLanguage = 'auto' | Locale;
+
 export type CodexRowName =
   | 'idle'
   | 'running-right'
@@ -69,6 +72,7 @@ export interface WindowPosition {
 
 export interface AppConfig {
   activePetId: string;
+  language: AppLanguage;
   scale: number;
   opacity: number;
   alwaysOnTop: boolean;

@@ -1,10 +1,19 @@
 import './bridge-types.ts';
-import type { AppConfig, DaemonSnapshot, GalleryEntry, PetRecord } from '../core/types.ts';
+import { isAppLanguage, resolveLocale, t, type MessageKey } from '../core/i18n.ts';
+import type {
+  AppConfig,
+  AppLanguage,
+  DaemonSnapshot,
+  GalleryEntry,
+  Locale,
+  PetRecord,
+} from '../core/types.ts';
 
 let daemonUrl = '';
 let daemonToken = '';
 let platform: NodeJS.Platform = 'win32';
 let snapshot: DaemonSnapshot | null = null;
+let currentLocale: Locale = resolveLocale('auto', navigator.language);
 let galleryLoaded = false;
 let pendingDeletePet: PetRecord | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -18,6 +27,7 @@ const gallerySearchEl = document.getElementById('gallery-search') as HTMLInputEl
 const galleryGridEl = document.getElementById('gallery-grid') as HTMLElement;
 const galleryStatusEl = document.getElementById('gallery-status') as HTMLElement;
 
+const cfgLanguageEl = document.getElementById('cfg-language') as HTMLSelectElement;
 const cfgScaleEl = document.getElementById('cfg-scale') as HTMLInputElement;
 const valScaleEl = document.getElementById('val-scale') as HTMLElement;
 const cfgOpacityEl = document.getElementById('cfg-opacity') as HTMLInputElement;
@@ -39,11 +49,11 @@ const replyBridgeStatusEl = document.getElementById('reply-bridge-status') as HT
 const deleteDialog = document.getElementById('confirm-delete-dialog') as HTMLDialogElement;
 const deleteDescEl = document.getElementById('confirm-delete-desc') as HTMLElement;
 
-const SOURCE_LABELS: Record<PetRecord['source'], string> = {
-  builtin: '内置',
-  managed: '插件托管',
-  'codex-dir': 'Codex 目录',
-  'dsh-dir': 'DSH 目录',
+const SOURCE_LABEL_KEYS: Record<PetRecord['source'], MessageKey> = {
+  builtin: 'pets.source.builtin',
+  managed: 'pets.source.managed',
+  'codex-dir': 'pets.source.codex-dir',
+  'dsh-dir': 'pets.source.dsh-dir',
 };
 
 const FORMAT_LABELS: Record<PetRecord['format'], string> = {
@@ -51,6 +61,29 @@ const FORMAT_LABELS: Record<PetRecord['format'], string> = {
   'codex-v2': 'Codex v2',
   'dsh-webm': 'dsh-pet WebM',
 };
+
+function tr(key: MessageKey, vars?: Record<string, string | number>): string {
+  return t(currentLocale, key, vars);
+}
+
+function applyTranslations(locale: Locale): void {
+  currentLocale = locale;
+  document.documentElement.lang = locale;
+  document.title = tr('app.managerTitle');
+
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+    const key = el.dataset.i18n as MessageKey | undefined;
+    if (key) el.textContent = tr(key);
+  }
+  for (const el of document.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) {
+    const key = el.dataset.i18nPlaceholder as MessageKey | undefined;
+    if (key) el.placeholder = tr(key);
+  }
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-aria]')) {
+    const key = el.dataset.i18nAria as MessageKey | undefined;
+    if (key) el.setAttribute('aria-label', tr(key));
+  }
+}
 
 function showToast(msg: string): void {
   toastEl.textContent = msg;
@@ -70,7 +103,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const resp = await fetch(`${daemonUrl}${path}`, { ...init, headers });
   const data = (await resp.json()) as T & { ok?: boolean; error?: string };
   if (!resp.ok || data.ok === false) {
-    throw new Error(data.error || `请求失败 (${resp.status})`);
+    throw new Error(data.error || tr('common.requestFailed', { status: resp.status }));
   }
   return data;
 }
@@ -143,7 +176,7 @@ function buildPetPreview(pet: PetRecord): HTMLElement {
 
   const fallback = document.createElement('span');
   fallback.className = 'muted';
-  fallback.textContent = '无预览';
+  fallback.textContent = tr('pets.noPreview');
   wrap.appendChild(fallback);
   return wrap;
 }
@@ -177,7 +210,7 @@ function renderMyPets(snap: DaemonSnapshot): void {
     const badges = document.createElement('div');
     badges.className = 'badges';
     badges.appendChild(createBadge(FORMAT_LABELS[pet.format]));
-    badges.appendChild(createBadge(SOURCE_LABELS[pet.source]));
+    badges.appendChild(createBadge(tr(SOURCE_LABEL_KEYS[pet.source])));
     meta.appendChild(badges);
 
     card.appendChild(meta);
@@ -188,7 +221,7 @@ function renderMyPets(snap: DaemonSnapshot): void {
     const useBtn = document.createElement('button');
     useBtn.type = 'button';
     useBtn.className = isActive ? 'btn' : 'btn primary';
-    useBtn.textContent = isActive ? '当前使用' : '切换使用';
+    useBtn.textContent = isActive ? tr('pets.inUse') : tr('pets.use');
     useBtn.disabled = isActive;
     useBtn.addEventListener('click', async () => {
       try {
@@ -196,9 +229,9 @@ function renderMyPets(snap: DaemonSnapshot): void {
           method: 'POST',
           body: JSON.stringify({ petId: pet.id }),
         });
-        showToast(`已切换到 ${pet.name}`);
+        showToast(tr('pets.switched', { name: pet.name }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '切换失败');
+        showToast(err instanceof Error ? err.message : tr('pets.switchFailed'));
       }
     });
     actions.appendChild(useBtn);
@@ -207,10 +240,10 @@ function renderMyPets(snap: DaemonSnapshot): void {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn';
-      delBtn.textContent = '删除';
+      delBtn.textContent = tr('pets.delete');
       delBtn.addEventListener('click', () => {
         pendingDeletePet = pet;
-        deleteDescEl.textContent = `确认从插件托管目录永久删除「${pet.name}」吗？此操作无法撤销。`;
+        deleteDescEl.textContent = tr('dialog.deleteDesc', { name: pet.name });
         deleteDialog.showModal();
       });
       actions.appendChild(delBtn);
@@ -230,6 +263,7 @@ function syncRangeVisual(el: HTMLInputElement, valueText: string): void {
 
 function renderSettings(snap: DaemonSnapshot): void {
   const c = snap.config;
+  cfgLanguageEl.value = c.language ?? 'auto';
   const scaleText = `${Math.round(c.scale * 100)}%`;
   cfgScaleEl.value = String(c.scale);
   valScaleEl.textContent = scaleText;
@@ -260,7 +294,7 @@ function renderSettings(snap: DaemonSnapshot): void {
   if (c.customDshPaths.length === 0) {
     const emptyLi = document.createElement('li');
     emptyLi.className = 'path-item is-empty';
-    emptyLi.textContent = '暂未添加额外外部目录';
+    emptyLi.textContent = tr('settings.noCustomDirs');
     customDshListEl.appendChild(emptyLi);
   }
   for (const dirPath of c.customDshPaths) {
@@ -273,7 +307,7 @@ function renderSettings(snap: DaemonSnapshot): void {
     const rmBtn = document.createElement('button');
     rmBtn.type = 'button';
     rmBtn.className = 'btn small';
-    rmBtn.textContent = '移除';
+    rmBtn.textContent = tr('settings.remove');
     rmBtn.addEventListener('click', () => {
       const nextPaths = (snapshot?.config.customDshPaths ?? []).filter((p) => p !== dirPath);
       void patchConfig({ customDshPaths: nextPaths });
@@ -284,8 +318,8 @@ function renderSettings(snap: DaemonSnapshot): void {
   }
 
   replyBridgeStatusEl.textContent = snap.replyBridgeAvailable
-    ? '已连接（气泡可输入回复）'
-    : '未启用';
+    ? tr('settings.replyConnected')
+    : tr('settings.replyDisabled');
   replyBridgeStatusEl.className = snap.replyBridgeAvailable
     ? 'status-pill status-ok'
     : 'status-pill';
@@ -295,7 +329,7 @@ async function patchConfig(patch: Partial<AppConfig>): Promise<void> {
   try {
     await apiFetch('/api/config', { method: 'PATCH', body: JSON.stringify(patch) });
   } catch (err) {
-    showToast(err instanceof Error ? err.message : '保存设置失败');
+    showToast(err instanceof Error ? err.message : tr('settings.saveFailed'));
   }
 }
 
@@ -305,9 +339,9 @@ async function importLocalPath(path: string): Promise<void> {
       method: 'POST',
       body: JSON.stringify({ path, activate: true }),
     });
-    showToast(`已导入并启用：${res.pet.name}`);
+    showToast(tr('pets.imported', { name: res.pet.name }));
   } catch (err) {
-    showToast(err instanceof Error ? err.message : '导入失败');
+    showToast(err instanceof Error ? err.message : tr('pets.importFailed'));
   }
 }
 
@@ -337,7 +371,7 @@ function buildGalleryPreview(item: GalleryEntry): HTMLElement {
       preview.replaceChildren();
       const fallback = document.createElement('span');
       fallback.className = 'muted';
-      fallback.textContent = '预览加载失败';
+      fallback.textContent = tr('gallery.previewFailed');
       preview.appendChild(fallback);
     };
     img.src = item.spritesheetUrl;
@@ -363,7 +397,7 @@ function buildGalleryPreview(item: GalleryEntry): HTMLElement {
 
 async function loadGallery(query: string): Promise<void> {
   galleryGridEl.replaceChildren();
-  galleryStatusEl.textContent = '正在加载社区宠物清单…';
+  galleryStatusEl.textContent = tr('gallery.loading');
   galleryStatusEl.hidden = false;
 
   try {
@@ -373,7 +407,7 @@ async function loadGallery(query: string): Promise<void> {
     galleryLoaded = true;
     const list = data.items.slice(0, 60);
     if (list.length === 0) {
-      galleryStatusEl.textContent = '未找到匹配的社区宠物。';
+      galleryStatusEl.textContent = tr('gallery.empty');
       return;
     }
     galleryStatusEl.hidden = true;
@@ -408,21 +442,21 @@ async function loadGallery(query: string): Promise<void> {
       const installBtn = document.createElement('button');
       installBtn.type = 'button';
       installBtn.className = item.installed ? 'btn' : 'btn primary';
-      installBtn.textContent = item.installed ? '已安装（重装）' : '一键安装';
+      installBtn.textContent = item.installed ? tr('gallery.reinstall') : tr('gallery.install');
       installBtn.addEventListener('click', async () => {
         installBtn.disabled = true;
-        installBtn.textContent = '下载中…';
+        installBtn.textContent = tr('gallery.downloading');
         try {
           const res = await apiFetch<{ pet: PetRecord }>('/api/gallery/install', {
             method: 'POST',
             body: JSON.stringify({ entry: item, activate: true }),
           });
-          showToast(`已安装并启用：${res.pet.name}`);
-          installBtn.textContent = '已安装';
+          showToast(tr('gallery.installedToast', { name: res.pet.name }));
+          installBtn.textContent = tr('gallery.installed');
           installBtn.className = 'btn';
         } catch (err) {
-          showToast(err instanceof Error ? err.message : '安装失败');
-          installBtn.textContent = '重试安装';
+          showToast(err instanceof Error ? err.message : tr('gallery.installFailed'));
+          installBtn.textContent = tr('gallery.retryInstall');
         } finally {
           installBtn.disabled = false;
         }
@@ -434,14 +468,22 @@ async function loadGallery(query: string): Promise<void> {
     }
   } catch (err) {
     galleryStatusEl.textContent =
-      err instanceof Error ? `加载失败：${err.message}` : '加载社区画廊失败';
+      err instanceof Error
+        ? tr('gallery.loadFailed', { error: err.message })
+        : tr('gallery.loadError');
   }
 }
 
 function applySnapshot(next: DaemonSnapshot): void {
+  const prevLocale = currentLocale;
   snapshot = next;
+  const nextLocale = resolveLocale(next.config.language, navigator.language);
+  applyTranslations(nextLocale);
   renderMyPets(next);
   renderSettings(next);
+  if (galleryLoaded && prevLocale !== nextLocale) {
+    void loadGallery(gallerySearchEl.value);
+  }
 }
 
 function connectSse(): void {
@@ -495,9 +537,9 @@ document.getElementById('btn-open-folder')?.addEventListener('click', () => {
 document.getElementById('btn-rescan')?.addEventListener('click', async () => {
   try {
     await apiFetch('/api/pets/rescan', { method: 'POST' });
-    showToast('已重新扫描宠物目录');
+    showToast(tr('pets.rescanned'));
   } catch (err) {
-    showToast(err instanceof Error ? err.message : '扫描失败');
+    showToast(err instanceof Error ? err.message : tr('pets.rescanFailed'));
   }
 });
 
@@ -517,7 +559,7 @@ dropzoneEl.addEventListener('drop', async (e) => {
   if (filePath) {
     await importLocalPath(filePath);
   } else {
-    showToast('无法获取拖入路径，请使用上方「导入文件夹 / 导入文件」按钮');
+    showToast(tr('pets.dropNoPath'));
   }
 });
 
@@ -540,13 +582,17 @@ deleteDialog.addEventListener('close', async () => {
   if (choice !== 'delete' || !target) return;
   try {
     await apiFetch(`/api/pets/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-    showToast(`已删除：${target.name}`);
+    showToast(tr('pets.deleted', { name: target.name }));
   } catch (err) {
-    showToast(err instanceof Error ? err.message : '删除失败');
+    showToast(err instanceof Error ? err.message : tr('pets.deleteFailed'));
   }
 });
 
 // Settings inputs
+cfgLanguageEl.addEventListener('change', () => {
+  const nextLang: AppLanguage = isAppLanguage(cfgLanguageEl.value) ? cfgLanguageEl.value : 'auto';
+  void patchConfig({ language: nextLang });
+});
 cfgScaleEl.addEventListener('input', () => {
   const text = `${Math.round(Number(cfgScaleEl.value) * 100)}%`;
   valScaleEl.textContent = text;
@@ -605,10 +651,11 @@ document.getElementById('btn-add-dsh-dir')?.addEventListener('click', async () =
   const existing = snapshot?.config.customDshPaths ?? [];
   if (existing.includes(picked)) return;
   await patchConfig({ customDshPaths: [...existing, picked] });
-  showToast('已添加外部 dsh-pet 目录');
+  showToast(tr('settings.addedDshDir'));
 });
 
 async function boot(): Promise<void> {
+  applyTranslations(currentLocale);
   const conn = await window.agyPetBridge.getConnection();
   daemonUrl = conn.daemonUrl;
   daemonToken = conn.daemonToken;

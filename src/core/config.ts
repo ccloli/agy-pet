@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isAppLanguage } from './i18n.ts';
 import { parseJsonc } from './jsonc.ts';
 import { writePrivateJson } from './paths.ts';
 import type { AppConfig, WindowPosition } from './types.ts';
@@ -12,6 +13,7 @@ export const DEFAULT_GALLERY_INDEX_URL =
 
 export const DEFAULT_CONFIG: AppConfig = {
   activePetId: '',
+  language: 'auto',
   scale: 1,
   opacity: 1,
   alwaysOnTop: true,
@@ -81,6 +83,7 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
       typeof input.activePetId === 'string' && input.activePetId.trim() !== ''
         ? input.activePetId.trim()
         : base.activePetId,
+    language: isAppLanguage(input.language) ? input.language : base.language,
     scale,
     opacity,
     alwaysOnTop: typeof input.alwaysOnTop === 'boolean' ? input.alwaysOnTop : base.alwaysOnTop,

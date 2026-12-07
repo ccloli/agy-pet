@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { zipSync } from 'fflate';
 import { parseJsonc } from './jsonc.ts';
 import { parseImageDimensions } from './image-meta.ts';
+import { isAppLanguage, resolveLocale, SUPPORTED_LOCALES, t } from './i18n.ts';
 import {
   DEFAULT_CONFIG,
   DEFAULT_GALLERY_INDEX_URL,
@@ -357,6 +358,44 @@ test('SessionStateStore filters out internal subagent conversations via transcri
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('i18n resolves locales accurately, interpolates templates, and localizes state-machine fallbacks', () => {
+  assert.equal(isAppLanguage('auto'), true);
+  assert.equal(isAppLanguage('ja'), true);
+  assert.equal(isAppLanguage('xx'), false);
+
+  assert.equal(resolveLocale('auto', 'zh-CN'), 'zh-CN');
+  assert.equal(resolveLocale('auto', 'zh-HK'), 'zh-TW');
+  assert.equal(resolveLocale('auto', 'zh-Hant-TW'), 'zh-TW');
+  assert.equal(resolveLocale('auto', 'ja-JP'), 'ja');
+  assert.equal(resolveLocale('auto', 'en-US'), 'en');
+  assert.equal(resolveLocale('auto', 'de-DE'), 'en');
+  assert.equal(resolveLocale('ja', 'zh-CN'), 'ja');
+
+  for (const loc of SUPPORTED_LOCALES) {
+    assert.ok(t(loc, 'app.managerTitle').length > 0);
+    assert.ok(t(loc, 'pets.switched', { name: 'Maid' }).includes('Maid'));
+  }
+
+  const enStore = new SessionStateStore({ locale: 'en' });
+  enStore.applyHook({
+    hookEventName: 'PreToolUse',
+    conversationId: 'en-1',
+    toolCall: { name: 'read_file', args: { Path: '/tmp/app.ts' } },
+  });
+  assert.equal(enStore.getDisplayState().title, 'Reading Code');
+  assert.equal(enStore.getDisplayState().detail, 'Viewing app.ts');
+
+  enStore.setLocale('ja');
+  enStore.applyHook({
+    hookEventName: 'PreInvocation',
+    conversationId: 'ja-1',
+  });
+  assert.equal(
+    enStore.getDisplayState().sessions.find((s) => s.conversationId === 'ja-1')?.detail,
+    '考えています…',
+  );
 });
 
 test('pet-registry discovers Codex v2 + dsh-pet packs, imports zip/spritesheet, and enforces read-only boundaries', () => {

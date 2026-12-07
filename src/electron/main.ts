@@ -15,8 +15,9 @@ import {
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { resolveLocale, t } from '../core/i18n.ts';
 import { appendLog } from '../core/logger.ts';
-import type { DaemonSnapshot } from '../core/types.ts';
+import type { DaemonSnapshot, Locale } from '../core/types.ts';
 import { focusAntigravityWindow } from '../daemon/window-focus.ts';
 import type { LayoutHint } from './preload.ts';
 
@@ -303,10 +304,15 @@ async function daemonRequest<T>(path: string, init: RequestInit = {}): Promise<T
   }
 }
 
+function getCurrentLocale(): Locale {
+  return resolveLocale(latestSnapshot?.config.language, app.getLocale());
+}
+
 function buildMenuTemplate(): MenuItemConstructorOptions[] {
   const cfg = latestSnapshot?.config;
   const pets = latestSnapshot?.pets ?? [];
   const activeId = cfg?.activePetId ?? '';
+  const locale = getCurrentLocale();
 
   const petSubmenu: MenuItemConstructorOptions[] =
     pets.length > 0
@@ -321,13 +327,13 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
             });
           },
         }))
-      : [{ label: '暂无宠物（打开管理窗口导入）', enabled: false }];
+      : [{ label: t(locale, 'menu.noPets'), enabled: false }];
 
   const scales = [0.75, 1, 1.25, 1.5];
 
   return [
     {
-      label: cfg?.visible === false ? '显示桌宠' : '隐藏桌宠',
+      label: cfg?.visible === false ? t(locale, 'menu.showPet') : t(locale, 'menu.hidePet'),
       click: () => {
         void daemonRequest('/api/config', {
           method: 'PATCH',
@@ -336,11 +342,11 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
-      label: '切换宠物',
+      label: t(locale, 'menu.switchPet'),
       submenu: petSubmenu,
     },
     {
-      label: '缩放大小',
+      label: t(locale, 'menu.scale'),
       submenu: scales.map((s) => ({
         label: `${Math.round(s * 100)}%`,
         type: 'radio' as const,
@@ -355,7 +361,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
     },
     { type: 'separator' },
     {
-      label: '始终置顶',
+      label: t(locale, 'menu.alwaysOnTop'),
       type: 'checkbox',
       checked: cfg?.alwaysOnTop ?? true,
       click: (item) => {
@@ -366,7 +372,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
-      label: '锁定位置',
+      label: t(locale, 'menu.lockPosition'),
       type: 'checkbox',
       checked: cfg?.lockPosition ?? false,
       click: (item) => {
@@ -377,7 +383,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
-      label: '显示状态气泡',
+      label: t(locale, 'menu.showBubble'),
       type: 'checkbox',
       checked: cfg?.showBubble ?? true,
       click: (item) => {
@@ -388,7 +394,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
-      label: 'dsh-pet 随机丰富动作',
+      label: t(locale, 'menu.dshRandom'),
       type: 'checkbox',
       checked: cfg?.dshRandomAnimations ?? true,
       click: (item) => {
@@ -399,7 +405,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
-      label: '任务完成后自动隐藏气泡',
+      label: t(locale, 'menu.autoHideDone'),
       type: 'checkbox',
       checked: cfg?.autoHideDoneBubble ?? false,
       click: (item) => {
@@ -410,7 +416,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
-      label: '跟随鼠标注视',
+      label: t(locale, 'menu.cursorLook'),
       type: 'checkbox',
       checked: cfg?.cursorLook ?? true,
       click: (item) => {
@@ -422,17 +428,17 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
     },
     { type: 'separator' },
     {
-      label: '切回 Antigravity 窗口',
+      label: t(locale, 'menu.focusHost'),
       click: () => {
         void focusAntigravityWindow();
       },
     },
     {
-      label: '宠物管理与设置…',
+      label: t(locale, 'menu.openManager'),
       click: () => openManagerWindow(),
     },
     {
-      label: '打开宠物存储目录',
+      label: t(locale, 'menu.openPetsDir'),
       click: () => {
         const dir = latestSnapshot?.petsDir;
         if (dir) {
@@ -443,7 +449,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
     },
     { type: 'separator' },
     {
-      label: '退出 Agy Pet',
+      label: t(locale, 'menu.quit'),
       click: () => {
         isQuitting = true;
         void daemonRequest('/api/shutdown', { method: 'POST' }).finally(() => {
@@ -464,6 +470,9 @@ function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const prevAlwaysOnTop = latestSnapshot?.config.alwaysOnTop;
   latestSnapshot = snap;
   refreshTrayMenu();
+  if (managerWin && !managerWin.isDestroyed()) {
+    managerWin.setTitle(t(getCurrentLocale(), 'app.managerTitle'));
+  }
 
   if (!petWin || petWin.isDestroyed()) return;
 
@@ -707,7 +716,7 @@ function openManagerWindow(): void {
     height: 660,
     minWidth: 700,
     minHeight: 520,
-    title: 'Agy Pet — 宠物管理与设置',
+    title: t(getCurrentLocale(), 'app.managerTitle'),
     icon: appIcon.isEmpty() ? undefined : appIcon,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f172a' : '#f8fafc',
     autoHideMenuBar: true,
@@ -992,16 +1001,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('agy:pick-import-path', async (_event, mode: 'folder' | 'file') => {
     const owner = managerWin && !managerWin.isDestroyed() ? managerWin : undefined;
+    const locale = getCurrentLocale();
     const options: Electron.OpenDialogOptions =
       mode === 'folder'
         ? {
-            title: '选择 Codex Pets 或 dsh-pet 宠物文件夹',
+            title: t(locale, 'picker.folderTitle'),
             properties: ['openDirectory'],
           }
         : {
-            title: '选择宠物压缩包 (.zip) 或精灵图 (.webp / .png)',
+            title: t(locale, 'picker.fileTitle'),
             properties: ['openFile'],
-            filters: [{ name: 'Pet Packages & Spritesheets', extensions: ['zip', 'webp', 'png'] }],
+            filters: [{ name: t(locale, 'picker.filterName'), extensions: ['zip', 'webp', 'png'] }],
           };
     const res = owner
       ? await dialog.showOpenDialog(owner, options)
