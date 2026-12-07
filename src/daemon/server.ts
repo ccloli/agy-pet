@@ -488,6 +488,26 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         return;
       }
 
+      if (pathname === '/api/host-focus' && method === 'POST') {
+        const body = await readJsonBody<{ focused?: boolean; title?: string }>(req);
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        let dismissed: string[] = [];
+        if (body.focused && title && config.dismissDoneOnHostFocus) {
+          dismissed = store.dismissDoneByHostTitle(title);
+          if (dismissed.length > 0) {
+            appendLog(
+              'focus',
+              'INFO',
+              `Auto-dismissed ${dismissed.length} done bubble(s) matching host window title: ${title}`,
+              env,
+            );
+            broadcastSnapshot();
+          }
+        }
+        sendJson(res, 200, { ok: true, dismissed });
+        return;
+      }
+
       if (pathname === '/api/reply' && method === 'POST') {
         const body = await readJsonBody<{ conversationId?: string; text?: string }>(req);
         const text = (body.text ?? '').trim();

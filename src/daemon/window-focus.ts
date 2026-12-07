@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -207,4 +208,306 @@ export async function focusAntigravityWindow(): Promise<FocusHostResult> {
       message: err instanceof Error ? err.message : '切窗失败',
     };
   }
+}
+
+export interface HostForegroundState {
+  focused: boolean;
+  title: string;
+}
+
+export interface HostForegroundWatcher {
+  stop(): void;
+}
+
+export interface HostForegroundWatcherOptions {
+  pollMs?: number;
+  onChange: (state: HostForegroundState) => void;
+  onError?: (message: string) => void;
+}
+
+const WIN_WATCH_PS = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class AgyWinForegroundWatcher {
+  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int maxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
+
+  private static bool IsParentAlive(int parentPid) {
+    if (parentPid <= 0) return true;
+    try {
+      using (var proc = Process.GetProcessById(parentPid)) {
+        return !proc.HasExited;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  private static bool IsAntigravityProcess(uint pid) {
+    if (pid == 0) return false;
+    try {
+      using (var proc = Process.GetProcessById((int)pid)) {
+        string name = proc.ProcessName ?? "";
+        return string.Equals(name, "Antigravity", StringComparison.OrdinalIgnoreCase)
+          || string.Equals(name, "Google Antigravity", StringComparison.OrdinalIgnoreCase);
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  private static string ReadWindowTitle(IntPtr hWnd) {
+    int len = GetWindowTextLength(hWnd);
+    if (len <= 0) return "";
+    if (len > 512) len = 512;
+    var sb = new StringBuilder(len + 2);
+    int copied = GetWindowText(hWnd, sb, sb.Capacity);
+    return copied > 0 ? sb.ToString(0, copied) : "";
+  }
+
+  private static string EscapeJson(string s) {
+    if (string.IsNullOrEmpty(s)) return "";
+    var sb = new StringBuilder(s.Length + 16);
+    foreach (char ch in s) {
+      if (ch == '\\') sb.Append("\\\\");
+      else if (ch == '"') sb.Append("\\\"");
+      else if (ch == '\r') sb.Append("\\r");
+      else if (ch == '\n') sb.Append("\\n");
+      else if (ch == '\t') sb.Append("\\t");
+      else if (ch < 0x20 || ch > 0x7E) sb.AppendFormat("\\u{0:X4}", (int)ch);
+      else sb.Append(ch);
+    }
+    return sb.ToString();
+  }
+
+  public static void RunLoop(int parentPid, int pollMs) {
+    if (pollMs < 200) pollMs = 200;
+    string lastKey = null;
+    int tick = 0;
+    while (true) {
+      if ((tick++ % 5) == 0 && !IsParentAlive(parentPid)) {
+        return;
+      }
+      bool focused = false;
+      string title = "";
+      IntPtr hWnd = GetForegroundWindow();
+      if (hWnd != IntPtr.Zero) {
+        uint pid;
+        GetWindowThreadProcessId(hWnd, out pid);
+        if (IsAntigravityProcess(pid)) {
+          focused = true;
+          title = ReadWindowTitle(hWnd);
+        }
+      }
+      string key = (focused ? "1|" : "0|") + title;
+      if (!string.Equals(key, lastKey, StringComparison.Ordinal)) {
+        lastKey = key;
+        try {
+          Console.WriteLine("{\"focused\":" + (focused ? "true" : "false") + ",\"title\":\"" + EscapeJson(title) + "\"}");
+          Console.Out.Flush();
+        } catch {
+          return;
+        }
+      }
+      Thread.Sleep(pollMs);
+    }
+  }
+}
+'@
+
+$parentPid = 0
+[void][int]::TryParse($env:AGY_PET_PARENT_PID, [ref]$parentPid)
+$pollMs = 600
+[void][int]::TryParse($env:AGY_PET_POLL_MS, [ref]$pollMs)
+[AgyWinForegroundWatcher]::RunLoop($parentPid, $pollMs)
+`.trim();
+
+const WIN_WATCH_PS_ENCODED = Buffer.from(WIN_WATCH_PS, 'utf16le').toString('base64');
+
+const MAC_FOREGROUND_SCRIPT = `
+tell application "System Events"
+  set frontApp to first application process whose frontmost is true
+  set appName to name of frontApp
+  if appName is "Antigravity" or appName is "Google Antigravity" then
+    set winTitle to ""
+    try
+      set winTitle to name of front window of frontApp
+    end try
+    return "1|" & winTitle
+  else
+    return "0|"
+  end if
+end tell
+`.trim();
+
+/**
+ * Parses a single JSON line emitted by the Windows foreground watcher.
+ */
+export function parseHostFocusLine(raw: string): HostForegroundState | null {
+  const line = raw.trim();
+  if (!line || !line.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(line) as { focused?: unknown; title?: unknown };
+    if (typeof parsed.focused !== 'boolean') return null;
+    const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+    return { focused: parsed.focused, title };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Starts a lightweight OS-native foreground window watcher that emits whenever the
+ * active Antigravity window focus or title changes. Intended to run lazily only while
+ * completed ('done') bubbles are visible.
+ */
+export function startHostForegroundWatcher(
+  options: HostForegroundWatcherOptions,
+): HostForegroundWatcher {
+  const pollMs = Math.max(300, Math.min(5_000, Math.round(options.pollMs ?? 600)));
+  let stopped = false;
+
+  if (process.platform === 'win32') {
+    let child: ChildProcess | null = null;
+    try {
+      child = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-EncodedCommand',
+          WIN_WATCH_PS_ENCODED,
+        ],
+        {
+          env: {
+            ...process.env,
+            AGY_PET_PARENT_PID: String(process.pid),
+            AGY_PET_POLL_MS: String(pollMs),
+          },
+          stdio: ['ignore', 'pipe', 'ignore'],
+          windowsHide: true,
+        },
+      );
+    } catch (err) {
+      options.onError?.(err instanceof Error ? err.message : String(err));
+      return { stop: () => undefined };
+    }
+
+    let buffer = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      if (stopped) return;
+      buffer += chunk;
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const parsed = parseHostFocusLine(line);
+        if (parsed) options.onChange(parsed);
+      }
+    });
+    child.on('error', (err) => {
+      if (!stopped) options.onError?.(err.message);
+    });
+
+    return {
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        if (child && !child.killed) {
+          try {
+            child.kill();
+          } catch {
+            // ignore kill race
+          }
+        }
+        child = null;
+      },
+    };
+  }
+
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    let inFlight = false;
+    let lastKey: string | null = null;
+
+    const pollOnce = async (): Promise<void> => {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      try {
+        let next: HostForegroundState | null = null;
+        if (process.platform === 'darwin') {
+          const { stdout } = await execFileAsync('osascript', ['-e', MAC_FOREGROUND_SCRIPT], {
+            timeout: 2_500,
+          });
+          const out = stdout.trim();
+          const sep = out.indexOf('|');
+          if (sep !== -1) {
+            next = {
+              focused: out.slice(0, sep) === '1',
+              title: out.slice(sep + 1).trim(),
+            };
+          }
+        } else {
+          const { stdout } = await execFileAsync(
+            'xdotool',
+            ['getactivewindow', 'getwindowpid', 'getwindowname'],
+            { timeout: 2_000 },
+          );
+          const lines = stdout.trim().split(/\r?\n/);
+          const pidStr = lines[0]?.trim() ?? '';
+          const title = lines.slice(1).join(' ').trim();
+          let isAgy = false;
+          if (/^\d+$/.test(pidStr)) {
+            const comm = (await readFile(`/proc/${pidStr}/comm`, 'utf8').catch(() => ''))
+              .trim()
+              .toLowerCase();
+            isAgy = comm === 'antigravity' || comm === 'google antigravity';
+          }
+          next = { focused: isAgy, title: isAgy ? title : '' };
+        }
+
+        if (next && !stopped) {
+          const key = `${next.focused ? '1' : '0'}|${next.title}`;
+          if (key !== lastKey) {
+            lastKey = key;
+            options.onChange(next);
+          }
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT') {
+          stopped = true;
+          clearInterval(timer);
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = setInterval(
+      () => {
+        void pollOnce();
+      },
+      Math.max(800, pollMs),
+    );
+    void pollOnce();
+
+    return {
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+      },
+    };
+  }
+
+  return { stop: () => undefined };
 }

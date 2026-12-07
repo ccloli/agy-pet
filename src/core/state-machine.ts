@@ -67,6 +67,99 @@ function extractCoordPair(val: unknown): { x: number; y: number } | null {
   return null;
 }
 
+const GENERIC_HOST_TITLES = new Set([
+  'antigravity',
+  'google antigravity',
+  'visual studio code',
+  'code',
+  '对话',
+  '對話',
+  'chat',
+  '会話',
+  '新会话',
+  '新對話',
+  'new session',
+  '新しい会話',
+  '思考中',
+  'thinking',
+  '执行中',
+  '執行中',
+  'working',
+  '作業中',
+]);
+
+function normalizeTitleToken(raw: string): string {
+  return raw
+    .replace(/^[●•*]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function splitHostWindowSegments(hostTitle: string): string[] {
+  const normalized = normalizeTitleToken(hostTitle);
+  if (!normalized || GENERIC_HOST_TITLES.has(normalized)) return [];
+  const rawParts = hostTitle.split(/\s+[—–\-|·]\s+/);
+  const segments: string[] = [];
+  for (const part of rawParts) {
+    const clean = normalizeTitleToken(part);
+    if (!clean || clean.length < 2 || GENERIC_HOST_TITLES.has(clean)) continue;
+    segments.push(clean);
+  }
+  return segments;
+}
+
+function titleMatchesSegment(sessionTitle: string, segment: string): boolean {
+  const s = normalizeTitleToken(sessionTitle);
+  if (!s || s.length < 2 || GENERIC_HOST_TITLES.has(s)) return false;
+  if (segment === s) return true;
+  if (s.endsWith('…')) {
+    const prefix = s.slice(0, -1).trim();
+    if (prefix.length >= 6 && segment.startsWith(prefix)) return true;
+  }
+  if (segment.endsWith('…') || segment.endsWith('...')) {
+    const prefix = segment.replace(/(?:…|\.{3})$/, '').trim();
+    if (prefix.length >= 6 && s.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+/**
+ * Strictly matches a focused Antigravity host window title against currently completed ('done')
+ * sessions. Generic titles like "Antigravity" never match anything. Specific conversation-title
+ * matches take priority over exact workspace-segment matches.
+ */
+export function matchDoneSessionsByHostTitle(
+  hostTitle: string,
+  sessions: ReadonlyArray<
+    Pick<SessionEntry, 'conversationId' | 'state' | 'title' | 'workspaceName'>
+  >,
+): string[] {
+  const segments = splitHostWindowSegments(hostTitle);
+  if (segments.length === 0) return [];
+
+  const doneSessions = sessions.filter((s) => s.state === 'done');
+  if (doneSessions.length === 0) return [];
+
+  const titleMatched: string[] = [];
+  for (const entry of doneSessions) {
+    if (segments.some((seg) => titleMatchesSegment(entry.title, seg))) {
+      titleMatched.push(entry.conversationId);
+    }
+  }
+  if (titleMatched.length > 0) return titleMatched;
+
+  const workspaceMatched: string[] = [];
+  for (const entry of doneSessions) {
+    const ws = normalizeTitleToken(entry.workspaceName);
+    if (!ws || ws.length < 2 || GENERIC_HOST_TITLES.has(ws)) continue;
+    if (segments.includes(ws)) {
+      workspaceMatched.push(entry.conversationId);
+    }
+  }
+  return workspaceMatched;
+}
+
 /**
  * Extracts a Computer Use / virtual-pointer screen coordinate from tool arguments
  * so Codex v2 pets can look toward the agent's virtual cursor target when available.
@@ -760,6 +853,23 @@ export class SessionStateStore {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Dismisses completed ('done') bubbles whose conversation title or workspace explicitly matches
+   * the currently focused Antigravity window title. Returns the dismissed conversation IDs.
+   */
+  dismissDoneByHostTitle(hostTitle: string): string[] {
+    const matched = matchDoneSessionsByHostTitle(hostTitle, [...this.sessions.values()]);
+    if (matched.length === 0) return [];
+    let removed = false;
+    for (const id of matched) {
+      if (this.sessions.delete(id)) {
+        removed = true;
+      }
+    }
+    if (removed) this.version += 1;
+    return matched;
   }
 
   getDisplayState(): DisplayState {

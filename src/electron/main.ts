@@ -18,7 +18,12 @@ import { join, resolve } from 'node:path';
 import { resolveLocale, t } from '../core/i18n.ts';
 import { appendLog } from '../core/logger.ts';
 import type { DaemonSnapshot, Locale } from '../core/types.ts';
-import { focusAntigravityWindow } from '../daemon/window-focus.ts';
+import {
+  focusAntigravityWindow,
+  startHostForegroundWatcher,
+  type HostForegroundState,
+  type HostForegroundWatcher,
+} from '../daemon/window-focus.ts';
 import type { LayoutHint } from './preload.ts';
 
 // Suppress Electron's blocking native Error MessageBox for non-fatal main-process exceptions;
@@ -52,6 +57,11 @@ let tray: Tray | null = null;
 let latestSnapshot: DaemonSnapshot | null = null;
 let sseAbort: AbortController | null = null;
 let cursorTimer: ReturnType<typeof setInterval> | null = null;
+let hostFocusWatcher: HostForegroundWatcher | null = null;
+let hostFocusStopTimer: ReturnType<typeof setTimeout> | null = null;
+let latestHostFocus: HostForegroundState = { focused: false, title: '' };
+let lastPostedFocusKey = '';
+let lastLoggedHostTitle = '';
 let isQuitting = false;
 let currentExtraStackHeight = 0;
 let isIgnoringMouse = true;
@@ -489,11 +499,99 @@ function syncTrayIcon(show: boolean): void {
   }
 }
 
+function computeDoneSessionsSignature(snap: DaemonSnapshot | null): string {
+  if (!snap) return '';
+  return snap.display.sessions
+    .filter((s) => s.state === 'done')
+    .map((s) => `${s.conversationId}:${s.title}:${s.workspaceName}`)
+    .sort()
+    .join('|');
+}
+
+function stopHostFocusWatcher(): void {
+  if (hostFocusStopTimer) {
+    clearTimeout(hostFocusStopTimer);
+    hostFocusStopTimer = null;
+  }
+  if (hostFocusWatcher) {
+    hostFocusWatcher.stop();
+    hostFocusWatcher = null;
+  }
+  latestHostFocus = { focused: false, title: '' };
+  lastPostedFocusKey = '';
+}
+
+function maybeReportHostFocus(snap: DaemonSnapshot | null): void {
+  if (!snap?.config.dismissDoneOnHostFocus) return;
+  if (!latestHostFocus.focused || !latestHostFocus.title) return;
+  const doneSig = computeDoneSessionsSignature(snap);
+  if (!doneSig) return;
+  const postKey = `${latestHostFocus.title}||${doneSig}`;
+  if (postKey === lastPostedFocusKey) return;
+  lastPostedFocusKey = postKey;
+  void daemonRequest('/api/host-focus', {
+    method: 'POST',
+    body: JSON.stringify({ focused: true, title: latestHostFocus.title }),
+  });
+}
+
+function syncHostFocusWatcher(snap: DaemonSnapshot | null): void {
+  const enabled = Boolean(snap?.config.dismissDoneOnHostFocus);
+  const hasDone = Boolean(computeDoneSessionsSignature(snap));
+
+  if (!enabled) {
+    stopHostFocusWatcher();
+    return;
+  }
+
+  if (!hasDone) {
+    lastPostedFocusKey = '';
+    if (hostFocusWatcher && !hostFocusStopTimer) {
+      hostFocusStopTimer = setTimeout(() => {
+        hostFocusStopTimer = null;
+        if (!computeDoneSessionsSignature(latestSnapshot)) {
+          stopHostFocusWatcher();
+        }
+      }, 15_000);
+    }
+    return;
+  }
+
+  if (hostFocusStopTimer) {
+    clearTimeout(hostFocusStopTimer);
+    hostFocusStopTimer = null;
+  }
+
+  if (!hostFocusWatcher) {
+    hostFocusWatcher = startHostForegroundWatcher({
+      pollMs: 600,
+      onChange: (state) => {
+        latestHostFocus = state;
+        if (!state.focused) {
+          lastPostedFocusKey = '';
+          return;
+        }
+        if (state.title && state.title !== lastLoggedHostTitle) {
+          lastLoggedHostTitle = state.title;
+          appendLog('electron', 'INFO', `Host foreground title: ${state.title}`);
+        }
+        maybeReportHostFocus(latestSnapshot);
+      },
+      onError: (msg) => {
+        appendLog('electron', 'WARN', `Host foreground watcher error: ${msg}`);
+      },
+    });
+  } else {
+    maybeReportHostFocus(snap);
+  }
+}
+
 function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const prevScale = latestSnapshot?.config.scale;
   const prevAlwaysOnTop = latestSnapshot?.config.alwaysOnTop;
   latestSnapshot = snap;
   syncTrayIcon(snap.config.showTrayIcon ?? true);
+  syncHostFocusWatcher(snap);
   if (managerWin && !managerWin.isDestroyed()) {
     managerWin.setTitle(t(getCurrentLocale(), 'app.managerTitle'));
   }
@@ -1063,6 +1161,7 @@ if (!singleLock) {
     isQuitting = true;
     sseAbort?.abort();
     if (cursorTimer) clearInterval(cursorTimer);
+    stopHostFocusWatcher();
   });
 
   void app.whenReady().then(async () => {
@@ -1071,6 +1170,7 @@ if (!singleLock) {
     latestSnapshot = await daemonRequest<DaemonSnapshot>('/api/snapshot');
     createPetWindow(latestSnapshot);
     syncTrayIcon(latestSnapshot?.config.showTrayIcon ?? true);
+    syncHostFocusWatcher(latestSnapshot);
     startDaemonSseLoop();
     startCursorTracking();
   });

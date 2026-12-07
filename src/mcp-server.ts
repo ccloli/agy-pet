@@ -279,7 +279,7 @@ async function main(): Promise<void> {
 
   server.tool(
     'update_pet_settings',
-    'Update desktop pet display preferences (language, scale, opacity, alwaysOnTop, lockPosition, showTrayIcon, showBubble, autoHideDoneBubble, cursorLook, dshRandomAnimations, bubbleDurationMs).',
+    'Update desktop pet display preferences (language, scale, opacity, alwaysOnTop, lockPosition, showTrayIcon, showBubble, autoHideDoneBubble, dismissDoneOnHostFocus, cursorLook, dshRandomAnimations, bubbleDurationMs).',
     {
       language: z.enum(['auto', 'zh-CN', 'zh-TW', 'en', 'ja']).optional(),
       scale: z.number().min(0.5).max(2.0).optional(),
@@ -289,6 +289,7 @@ async function main(): Promise<void> {
       showTrayIcon: z.boolean().optional(),
       showBubble: z.boolean().optional(),
       autoHideDoneBubble: z.boolean().optional(),
+      dismissDoneOnHostFocus: z.boolean().optional(),
       cursorLook: z.boolean().optional(),
       dshRandomAnimations: z.boolean().optional(),
       bubbleDurationMs: z.number().int().min(3000).max(60000).optional(),

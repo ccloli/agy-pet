@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   showTrayIcon: true,
   showBubble: true,
   autoHideDoneBubble: false,
+  dismissDoneOnHostFocus: true,
   cursorLook: true,
   dshRandomAnimations: true,
   bubbleDurationMs: 12_000,
@@ -96,6 +97,10 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
       typeof input.autoHideDoneBubble === 'boolean'
         ? input.autoHideDoneBubble
         : base.autoHideDoneBubble,
+    dismissDoneOnHostFocus:
+      typeof input.dismissDoneOnHostFocus === 'boolean'
+        ? input.dismissDoneOnHostFocus
+        : base.dismissDoneOnHostFocus,
     cursorLook: typeof input.cursorLook === 'boolean' ? input.cursorLook : base.cursorLook,
     dshRandomAnimations:
       typeof input.dshRandomAnimations === 'boolean'

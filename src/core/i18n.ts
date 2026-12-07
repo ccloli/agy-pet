@@ -129,6 +129,9 @@ const ZH_CN = {
   'settings.bubbleDesc': '实时呈现多会话的思考、执行、等待确认与完成摘要',
   'settings.autoHideDoneTitle': '任务完成后自动隐藏气泡',
   'settings.autoHideDoneDesc': '关闭时完成气泡常驻至点击确认或关闭，桌宠庆祝结束后自动恢复待机',
+  'settings.dismissOnFocusTitle': '聚焦对应会话窗口时自动隐藏完成气泡',
+  'settings.dismissOnFocusDesc':
+    '当聚焦的 Antigravity 窗口标题明确匹配某个已完成气泡的会话或工作区时，自动隐藏该气泡',
   'settings.cursorLookTitle': '跟随鼠标指针注视',
   'settings.cursorLookDesc': '仅 Codex v2 生效；收到 Computer Use 虚拟指针坐标时优先注视目标',
   'settings.dshRandomTitle': '启用 dsh-pet 随机丰富动作',
@@ -319,6 +322,9 @@ const ZH_TW: Record<MessageKey, string> = {
   'settings.bubbleDesc': '即時呈現多對話的思考、執行、等待確認與完成摘要',
   'settings.autoHideDoneTitle': '任務完成後自動隱藏氣泡',
   'settings.autoHideDoneDesc': '關閉時完成氣泡常駐至點擊確認或關閉，桌寵慶祝結束後自動恢復待機',
+  'settings.dismissOnFocusTitle': '聚焦對應對話視窗時自動隱藏完成氣泡',
+  'settings.dismissOnFocusDesc':
+    '當聚焦的 Antigravity 視窗標題明確符合某個已完成氣泡的對話或工作區時，自動隱藏該氣泡',
   'settings.cursorLookTitle': '跟隨滑鼠游標注視',
   'settings.cursorLookDesc': '僅 Codex v2 生效；收到 Computer Use 虛擬游標座標時優先注視目標',
   'settings.dshRandomTitle': '啟用 dsh-pet 隨機豐富動作',
@@ -508,6 +514,9 @@ const EN: Record<MessageKey, string> = {
   'settings.autoHideDoneTitle': 'Auto-hide Completed Bubbles',
   'settings.autoHideDoneDesc':
     'When off, completed bubbles stay until confirmed or dismissed while the pet settles to idle',
+  'settings.dismissOnFocusTitle': 'Auto-hide Done Bubble on Matching Window Focus',
+  'settings.dismissOnFocusDesc':
+    'Automatically dismiss a completed bubble when the focused Antigravity window title matches its conversation or workspace',
   'settings.cursorLookTitle': 'Follow Mouse Cursor',
   'settings.cursorLookDesc':
     'Codex v2 only; prioritizes virtual cursor coordinates when Computer Use tools are active',
@@ -698,6 +707,9 @@ const JA: Record<MessageKey, string> = {
   'settings.autoHideDoneTitle': '完了後に吹き出しを自動で隠す',
   'settings.autoHideDoneDesc':
     'オフ時は確認または閉じるまで常駐し、ペットはお祝いアニメ後に待機へ戻ります',
+  'settings.dismissOnFocusTitle': '該当ウィンドウのフォーカス時に完了吹き出しを自動非表示',
+  'settings.dismissOnFocusDesc':
+    'フォーカス中の Antigravity ウィンドウタイトルが完了済み会話またはワークスペースに一致したら自動で隠します',
   'settings.cursorLookTitle': 'マウスカーソルを目線で追う',
   'settings.cursorLookDesc':
     'Codex v2 専用。Computer Use の仮想カーソル座標がある場合はそちらを優先します',

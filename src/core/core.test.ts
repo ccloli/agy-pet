@@ -18,10 +18,12 @@ import {
 import {
   extractVirtualCursorTarget,
   isSubagentTranscript,
+  matchDoneSessionsByHostTitle,
   readFirstUserPromptTitle,
   readLatestTranscriptSummary,
   SessionStateStore,
 } from './state-machine.ts';
+import { parseHostFocusLine } from '../daemon/window-focus.ts';
 import {
   deleteManagedPet,
   discoverAllPets,
@@ -518,6 +520,160 @@ test('gallery fetches index and installs pet into managed dir', async () => {
     const installed = await installGalleryPet(sandbox, list[0]!, mockFetch);
     assert.equal(installed.format, 'codex-v2');
     assert.equal(installed.source, 'managed');
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('matchDoneSessionsByHostTitle strictly matches done sessions by title or workspace', () => {
+  const sessions = [
+    {
+      conversationId: 'conv-done-a',
+      state: 'done' as const,
+      title: 'Fix login redirect loop',
+      workspaceName: 'agy-pet',
+    },
+    {
+      conversationId: 'conv-done-b',
+      state: 'done' as const,
+      title: 'Antigravity Pet Plugin Implementation…',
+      workspaceName: 'agy-pet',
+    },
+    {
+      conversationId: 'conv-done-c',
+      state: 'done' as const,
+      title: 'Refactor billing worker',
+      workspaceName: 'payments',
+    },
+    {
+      conversationId: 'conv-thinking',
+      state: 'thinking' as const,
+      title: 'Active thinking task',
+      workspaceName: 'agy-pet',
+    },
+    {
+      conversationId: 'conv-waiting',
+      state: 'waiting' as const,
+      title: 'Waiting approval task',
+      workspaceName: 'payments',
+    },
+  ];
+
+  // Generic host titles must never dismiss any bubble
+  assert.deepEqual(matchDoneSessionsByHostTitle('Antigravity', sessions), []);
+  assert.deepEqual(matchDoneSessionsByHostTitle('Google Antigravity', sessions), []);
+  assert.deepEqual(matchDoneSessionsByHostTitle('   ', sessions), []);
+
+  // Exact conversation title takes priority over shared workspace name
+  assert.deepEqual(
+    matchDoneSessionsByHostTitle('Fix login redirect loop — agy-pet — Antigravity', sessions),
+    ['conv-done-a'],
+  );
+
+  // Leading dot + truncated ellipsis title prefix match
+  assert.deepEqual(
+    matchDoneSessionsByHostTitle(
+      '● Antigravity Pet Plugin Implementation Plan - Antigravity',
+      sessions,
+    ),
+    ['conv-done-b'],
+  );
+
+  // Host title truncated with "..." matches full session title
+  assert.deepEqual(
+    matchDoneSessionsByHostTitle('Refactor billing wor... — Antigravity', sessions),
+    ['conv-done-c'],
+  );
+
+  // Workspace-only match dismisses done sessions in that workspace, never non-done sessions
+  assert.deepEqual(matchDoneSessionsByHostTitle('payments — Antigravity', sessions), [
+    'conv-done-c',
+  ]);
+  assert.deepEqual(matchDoneSessionsByHostTitle('agy-pet - Antigravity', sessions), [
+    'conv-done-a',
+    'conv-done-b',
+  ]);
+
+  // Active/waiting sessions are never matched even if their title matches verbatim
+  assert.deepEqual(
+    matchDoneSessionsByHostTitle('Active thinking task — Antigravity', sessions),
+    [],
+  );
+  assert.deepEqual(
+    matchDoneSessionsByHostTitle('Waiting approval task — Antigravity', sessions),
+    [],
+  );
+});
+
+test('SessionStateStore.dismissDoneByHostTitle dismisses only matching done bubbles', () => {
+  const now = 1_700_000_000_000;
+  const store = new SessionStateStore({ autoHideDoneBubble: false, now: () => now });
+
+  store.applyHook({
+    hookEventName: 'Stop',
+    conversationId: 'c1',
+    cwd: '/work/agy-pet',
+  });
+  store.setConversationTitle('c1', 'Optimize Pet Manager UI');
+
+  store.applyHook({
+    hookEventName: 'Stop',
+    conversationId: 'c2',
+    cwd: '/work/agy-pet',
+  });
+  store.setConversationTitle('c2', 'Add i18n Support');
+
+  store.applyHook({
+    hookEventName: 'PreInvocation',
+    conversationId: 'c3',
+    cwd: '/work/agy-pet',
+  });
+  store.setConversationTitle('c3', 'Ongoing Work');
+
+  // Generic title does nothing
+  assert.deepEqual(store.dismissDoneByHostTitle('Antigravity'), []);
+  assert.equal(store.getDisplayState().activeSessionCount, 3);
+
+  // Focusing c1 title dismisses only c1
+  assert.deepEqual(
+    store.dismissDoneByHostTitle('Optimize Pet Manager UI — agy-pet — Antigravity'),
+    ['c1'],
+  );
+  assert.equal(store.getDisplayState().activeSessionCount, 2);
+
+  // Focusing workspace dismisses remaining done c2, keeps thinking c3
+  assert.deepEqual(store.dismissDoneByHostTitle('agy-pet — Antigravity'), ['c2']);
+  const display = store.getDisplayState();
+  assert.equal(display.activeSessionCount, 1);
+  assert.equal(display.conversationId, 'c3');
+  assert.equal(display.state, 'thinking');
+});
+
+test('parseHostFocusLine decodes ASCII and Unicode JSON lines safely', () => {
+  assert.deepEqual(
+    parseHostFocusLine('{"focused":true,"title":"\\u684c\\u9762\\u5ba0\\u7269 — Antigravity"}'),
+    {
+      focused: true,
+      title: '桌面宠物 — Antigravity',
+    },
+  );
+  assert.deepEqual(parseHostFocusLine('{"focused":false,"title":""}'), {
+    focused: false,
+    title: '',
+  });
+  assert.equal(parseHostFocusLine(''), null);
+  assert.equal(parseHostFocusLine('not json'), null);
+  assert.equal(parseHostFocusLine('{"focused":"yes"}'), null);
+});
+
+test('config defaults and persists dismissDoneOnHostFocus', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-focus-cfg-'));
+  try {
+    const initial = loadConfig(sandbox);
+    assert.equal(initial.dismissDoneOnHostFocus, true);
+    const updated = saveConfig(sandbox, { dismissDoneOnHostFocus: false });
+    assert.equal(updated.dismissDoneOnHostFocus, false);
+    assert.equal(loadConfig(sandbox).dismissDoneOnHostFocus, false);
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }

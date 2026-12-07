@@ -40,6 +40,7 @@ const cfgTopEl = document.getElementById('cfg-top') as HTMLInputElement;
 const cfgLockEl = document.getElementById('cfg-lock') as HTMLInputElement;
 const cfgBubbleEl = document.getElementById('cfg-bubble') as HTMLInputElement;
 const cfgAutoHideDoneEl = document.getElementById('cfg-auto-hide-done') as HTMLInputElement;
+const cfgDismissOnFocusEl = document.getElementById('cfg-dismiss-on-focus') as HTMLInputElement;
 const cfgCursorLookEl = document.getElementById('cfg-cursor-look') as HTMLInputElement;
 const cfgDshRandomEl = document.getElementById('cfg-dsh-random') as HTMLInputElement;
 const cfgDiscoverCodexEl = document.getElementById('cfg-discover-codex') as HTMLInputElement;
@@ -287,6 +288,7 @@ function renderSettings(snap: DaemonSnapshot): void {
   cfgLockEl.checked = c.lockPosition;
   cfgBubbleEl.checked = c.showBubble;
   cfgAutoHideDoneEl.checked = c.autoHideDoneBubble;
+  cfgDismissOnFocusEl.checked = c.dismissDoneOnHostFocus;
   cfgCursorLookEl.checked = c.cursorLook;
   cfgDshRandomEl.checked = c.dshRandomAnimations;
   cfgDiscoverCodexEl.checked = c.discoverCodexDir;
@@ -633,6 +635,10 @@ cfgBubbleEl.addEventListener('change', () => void patchConfig({ showBubble: cfgB
 cfgAutoHideDoneEl.addEventListener(
   'change',
   () => void patchConfig({ autoHideDoneBubble: cfgAutoHideDoneEl.checked }),
+);
+cfgDismissOnFocusEl.addEventListener(
+  'change',
+  () => void patchConfig({ dismissDoneOnHostFocus: cfgDismissOnFocusEl.checked }),
 );
 cfgCursorLookEl.addEventListener(
   'change',

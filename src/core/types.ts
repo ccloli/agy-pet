@@ -81,6 +81,7 @@ export interface AppConfig {
   showTrayIcon: boolean;
   showBubble: boolean;
   autoHideDoneBubble: boolean;
+  dismissDoneOnHostFocus: boolean;
   cursorLook: boolean;
   dshRandomAnimations: boolean;
   bubbleDurationMs: number;
