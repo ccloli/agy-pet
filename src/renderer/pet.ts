@@ -1,4 +1,11 @@
 import './bridge-types.ts';
+import {
+  ACTIVE_WORK_STATES,
+  decideDshTransition,
+  getDshPoolForState,
+  hasDedicatedDshPool,
+  type DshOneShotReason,
+} from '../core/dsh-playback.ts';
 import type { DaemonSnapshot, PetRecord, PetState, SessionBubbleItem } from '../core/types.ts';
 import type { CursorVector } from '../electron/preload.ts';
 
@@ -63,9 +70,14 @@ let lastCursorTs = 0;
 
 // dsh-pet double-buffered video state
 let activeVideoSlot: 0 | 1 = 0;
-let currentVideoAnim = '';
+let frontVideoToken = 0;
+let frontVideoPetId = '';
+let frontVideoAnim = '';
+let pendingVideoPetId = '';
+let pendingVideoAnim = '';
 let currentDshState: PetState | null = null;
-let dshOneShotActive = false;
+let dshOneShotReason: DshOneShotReason | null = null;
+let dshDoneConvId: string | null = null;
 let dshDragActive = false;
 let videoPlayToken = 0;
 let outgoingPauseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,15 +94,6 @@ const CODEX_ROW_BY_STATE: Record<PetState, number> = {
   working: 7,
   review: 8,
   waiting: 6,
-  done: 4,
-  error: 5,
-};
-
-const DSH_SLOT_BY_STATE: Record<Exclude<PetState, 'idle'>, number> = {
-  thinking: 0,
-  working: 1,
-  review: 2,
-  waiting: 3,
   done: 4,
   error: 5,
 };
@@ -406,55 +409,145 @@ function pickRandom<T>(items: T[], avoid?: T): T | null {
   return pool[Math.floor(Math.random() * pool.length)] ?? null;
 }
 
-function pickDshAnimForState(pet: PetRecord, state: PetState): string | null {
-  const dsh = pet.dsh;
-  if (!dsh) return null;
-  if (state !== 'idle') {
-    const slotIdx = DSH_SLOT_BY_STATE[state];
-    const pool = dsh.workStatus[slotIdx] ?? [];
-    if (pool.length > 0) return pickRandom(pool, currentVideoAnim);
-  }
-  return pickRandom(dsh.idle, currentVideoAnim);
+function getFrontVideoEl(): HTMLVideoElement {
+  return activeVideoSlot === 0 ? videoAEl : videoBEl;
 }
 
-function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
+function getBackVideoEl(): HTMLVideoElement {
+  return activeVideoSlot === 0 ? videoBEl : videoAEl;
+}
+
+function cancelPendingDshLoad(): void {
+  if (!pendingVideoAnim && !pendingVideoPetId) return;
+  videoPlayToken += 1;
+  pendingVideoPetId = '';
+  pendingVideoAnim = '';
+  const backEl = getBackVideoEl();
+  backEl.onended = null;
+  backEl.onerror = null;
+}
+
+function resetDshVideoState(): void {
+  videoPlayToken += 1;
+  if (outgoingPauseTimer) {
+    clearTimeout(outgoingPauseTimer);
+    outgoingPauseTimer = null;
+  }
+  videoAEl.onended = null;
+  videoAEl.onerror = null;
+  videoBEl.onended = null;
+  videoBEl.onerror = null;
+  videoAEl.pause();
+  videoBEl.pause();
+  frontVideoToken = 0;
+  frontVideoPetId = '';
+  frontVideoAnim = '';
+  pendingVideoPetId = '';
+  pendingVideoAnim = '';
+  currentDshState = null;
+  dshDragActive = false;
+  dshOneShotReason = null;
+  dshDoneConvId = null;
+}
+
+function pickDshAnimForState(pet: PetRecord, state: PetState, avoidAnim?: string): string | null {
+  if (!pet.dsh) return null;
+  const pool = getDshPoolForState(pet.dsh, state);
+  return pickRandom(pool, avoidAnim);
+}
+
+function playDshForState(pet: PetRecord, state: PetState, conversationId: string | null): void {
+  if (!pet.dsh) return;
+  currentDshState = state;
+  const targetAnim = pickDshAnimForState(pet, state, frontVideoAnim || pendingVideoAnim);
+  if (!targetAnim) return;
+  const isTerminal = (state === 'done' || state === 'error') && hasDedicatedDshPool(pet.dsh, state);
+  playDshVideo(
+    pet,
+    targetAnim,
+    isTerminal,
+    isTerminal ? state : null,
+    isTerminal && state === 'done' ? conversationId : null,
+  );
+}
+
+function queueDeferredLoopTransition(frontEl: HTMLVideoElement, token: number): void {
+  frontEl.loop = false;
+  frontEl.onended = () => {
+    if (token !== frontVideoToken || !frontEl.classList.contains('is-front')) return;
+    if (pendingVideoAnim) return;
+    if (!currentPet?.dsh || dshDragActive) return;
+    const latestState = snapshot?.display.state ?? 'idle';
+    const pool = getDshPoolForState(currentPet.dsh, latestState);
+    const isTerminal =
+      (latestState === 'done' || latestState === 'error') &&
+      hasDedicatedDshPool(currentPet.dsh, latestState);
+    if (!isTerminal && frontVideoPetId === currentPet.id && pool.includes(frontVideoAnim)) {
+      currentDshState = latestState;
+      frontEl.loop = true;
+      frontEl.onended = null;
+      void frontEl.play().catch(() => {});
+      return;
+    }
+    playDshForState(currentPet, latestState, snapshot?.display.conversationId ?? null);
+  };
+}
+
+function playDshVideo(
+  pet: PetRecord,
+  animName: string,
+  once: boolean,
+  oneShotReason: DshOneShotReason | null = null,
+  doneConvId: string | null = null,
+): void {
   if (!animName) return;
-  if (animName === currentVideoAnim && !once) return;
+
+  // Already visible on front buffer with the same looping clip: keep playing seamlessly
+  if (!once && frontVideoPetId === pet.id && animName === frontVideoAnim) {
+    cancelPendingDshLoad();
+    dshOneShotReason = null;
+    dshDoneConvId = null;
+    const frontEl = getFrontVideoEl();
+    frontEl.loop = true;
+    frontEl.onended = null;
+    if (frontEl.paused || frontEl.ended) {
+      void frontEl.play().catch(() => {});
+    }
+    return;
+  }
+
+  // Already loading the exact same looping clip on the back buffer
+  if (!once && pendingVideoPetId === pet.id && animName === pendingVideoAnim) {
+    return;
+  }
 
   const token = ++videoPlayToken;
-  currentVideoAnim = animName;
-  dshOneShotActive = once;
+  pendingVideoPetId = pet.id;
+  pendingVideoAnim = animName;
+  dshOneShotReason = once ? oneShotReason : null;
+  dshDoneConvId = once && oneShotReason === 'done' ? doneConvId : null;
+
   const nextSlot: 0 | 1 = activeVideoSlot === 0 ? 1 : 0;
   const nextEl = nextSlot === 0 ? videoAEl : videoBEl;
   const oldEl = activeVideoSlot === 0 ? videoAEl : videoBEl;
 
   const preferredExt = platform === 'darwin' ? '.mov' : '.webm';
+  nextEl.onended = null;
   nextEl.src = assetUrl(pet.id, `anim/${animName}${preferredExt}`);
   nextEl.loop = !once;
   nextEl.muted = true;
   nextEl.playsInline = true;
 
-  nextEl.onended = once
-    ? () => {
-        if (token !== videoPlayToken) return;
-        dshOneShotActive = false;
-        currentVideoAnim = '';
-        currentDshState = null;
-        if (currentPet?.dsh && !dshDragActive) {
-          const nextState = snapshot?.display.state ?? 'idle';
-          const next = pickDshAnimForState(currentPet, nextState);
-          currentDshState = nextState;
-          if (next) playDshVideo(currentPet, next, false);
-        }
-      }
-    : null;
-
   nextEl.onerror = () => {
     if (token !== videoPlayToken) return;
-    dshOneShotActive = false;
+    pendingVideoPetId = '';
+    pendingVideoAnim = '';
+    if (once) {
+      dshOneShotReason = null;
+      dshDoneConvId = null;
+    }
     const fallbackIdle = pet.dsh?.idle[0];
     if (fallbackIdle && fallbackIdle !== animName) {
-      currentVideoAnim = '';
       playDshVideo(pet, fallbackIdle, false);
     }
   };
@@ -472,9 +565,55 @@ function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
 
     const finishSwap = (): void => {
       if (token !== videoPlayToken) return;
+      frontVideoToken = token;
+      frontVideoPetId = pet.id;
+      frontVideoAnim = animName;
+      pendingVideoPetId = '';
+      pendingVideoAnim = '';
+
       nextEl.classList.add('is-front');
       oldEl.classList.remove('is-front');
       activeVideoSlot = nextSlot;
+
+      if (once) {
+        nextEl.loop = false;
+        nextEl.onended = () => {
+          if (token !== frontVideoToken || !nextEl.classList.contains('is-front')) return;
+          if (pendingVideoAnim) return;
+          dshOneShotReason = null;
+          dshDoneConvId = null;
+          currentDshState = null;
+          if (currentPet?.dsh && !dshDragActive) {
+            const latestState = snapshot?.display.state ?? 'idle';
+            const pool = getDshPoolForState(currentPet.dsh, latestState);
+            const isTerminal =
+              (latestState === 'done' || latestState === 'error') &&
+              hasDedicatedDshPool(currentPet.dsh, latestState);
+            if (!isTerminal && frontVideoPetId === currentPet.id && pool.includes(frontVideoAnim)) {
+              currentDshState = latestState;
+              nextEl.loop = true;
+              nextEl.onended = null;
+              void nextEl.play().catch(() => {});
+              return;
+            }
+            playDshForState(currentPet, latestState, snapshot?.display.conversationId ?? null);
+          }
+        };
+      } else if (
+        !dshDragActive &&
+        currentPet?.id === pet.id &&
+        currentPet.dsh &&
+        currentDshState &&
+        ACTIVE_WORK_STATES.has(currentDshState) &&
+        !getDshPoolForState(currentPet.dsh, currentDshState).includes(animName)
+      ) {
+        // Active sub-state shifted while this clip was loading: finish this cycle, then crossfade
+        queueDeferredLoopTransition(nextEl, token);
+      } else {
+        nextEl.loop = true;
+        nextEl.onended = null;
+      }
+
       refreshMousePassThrough();
       // Keep outgoing clip alive during the 200ms crossfade so it fades smoothly without freezing
       outgoingPauseTimer = setTimeout(() => {
@@ -506,6 +645,7 @@ function syncPetAsset(snap: DaemonSnapshot): void {
   if (!nextPet) {
     canvasEl.hidden = true;
     videoStackEl.hidden = true;
+    resetDshVideoState();
     emptyBadgeEl.hidden = false;
     emptyBadgeEl.dataset.state = snap.display.state;
     return;
@@ -515,11 +655,7 @@ function syncPetAsset(snap: DaemonSnapshot): void {
 
   if (nextPet.codex) {
     videoStackEl.hidden = true;
-    videoAEl.pause();
-    videoBEl.pause();
-    currentDshState = null;
-    dshDragActive = false;
-    dshOneShotActive = false;
+    resetDshVideoState();
     canvasEl.hidden = false;
 
     const key = `${nextPet.id}:${nextPet.codex.spritesheetFile}`;
@@ -550,19 +686,62 @@ function syncPetAsset(snap: DaemonSnapshot): void {
     canvasEl.hidden = true;
     videoStackEl.hidden = false;
     if (petChanged) {
-      currentVideoAnim = '';
+      cancelPendingDshLoad();
       currentDshState = null;
-      dshOneShotActive = false;
+      dshOneShotReason = null;
+      dshDoneConvId = null;
       dshDragActive = false;
     }
-    const nextState = snap.display.state;
-    const stateChanged = petChanged || nextState !== currentDshState || !currentVideoAnim;
-    if (!dshDragActive && !dshOneShotActive && stateChanged) {
-      currentDshState = nextState;
-      const targetAnim = pickDshAnimForState(nextPet, nextState);
+
+    const decision = decideDshTransition({
+      petId: nextPet.id,
+      dsh: nextPet.dsh,
+      petChanged,
+      dragActive: dshDragActive,
+      oneShotReason: dshOneShotReason,
+      doneConvId: dshDoneConvId,
+      currentState: currentDshState,
+      frontPetId: frontVideoPetId,
+      frontAnim: frontVideoAnim,
+      pendingPetId: pendingVideoPetId,
+      pendingAnim: pendingVideoAnim,
+      nextState: snap.display.state,
+      nextConversationId: snap.display.conversationId,
+      sessions: snap.display.sessions,
+    });
+
+    if (decision.kind === 'keep-looping') {
+      currentDshState = decision.nextState;
+      if (decision.cancelPending) cancelPendingDshLoad();
+      const frontEl = getFrontVideoEl();
+      frontEl.loop = true;
+      frontEl.onended = null;
+      if (frontEl.paused || frontEl.ended) {
+        void frontEl.play().catch(() => {});
+      }
+    } else if (decision.kind === 'keep-pending') {
+      currentDshState = decision.nextState;
+    } else if (decision.kind === 'defer-until-end') {
+      currentDshState = decision.nextState;
+      if (decision.cancelPending) cancelPendingDshLoad();
+      const frontEl = getFrontVideoEl();
+      if (frontEl.ended) {
+        playDshForState(nextPet, decision.nextState, snap.display.conversationId);
+      } else {
+        queueDeferredLoopTransition(frontEl, frontVideoToken);
+      }
+    } else if (decision.kind === 'play-now') {
+      currentDshState = decision.nextState;
+      const avoid = petChanged ? undefined : frontVideoAnim || pendingVideoAnim;
+      const targetAnim = pickDshAnimForState(nextPet, decision.nextState, avoid);
       if (targetAnim) {
-        const isTerminal = nextState === 'done' || nextState === 'error';
-        playDshVideo(nextPet, targetAnim, isTerminal);
+        playDshVideo(
+          nextPet,
+          targetAnim,
+          decision.once,
+          decision.oneShotReason,
+          decision.doneConvId,
+        );
       }
     }
   }
@@ -949,7 +1128,8 @@ stageEl.addEventListener('pointermove', (e) => {
   stageEl.classList.add('dragging');
   if (currentPet?.dsh && !dshDragActive && currentPet.dsh.drag.length > 0) {
     dshDragActive = true;
-    dshOneShotActive = false;
+    dshOneShotReason = null;
+    dshDoneConvId = null;
     const dragClip = pickRandom(currentPet.dsh.drag);
     if (dragClip) playDshVideo(currentPet, dragClip, false);
   }
@@ -996,12 +1176,9 @@ const finishDrag = (): void => {
   if (dshDragActive) {
     dshDragActive = false;
     currentDshState = null;
-    currentVideoAnim = '';
     if (currentPet?.dsh) {
       const nextState = snapshot?.display.state ?? 'idle';
-      currentDshState = nextState;
-      const nextClip = pickDshAnimForState(currentPet, nextState);
-      if (nextClip) playDshVideo(currentPet, nextClip, false);
+      playDshForState(currentPet, nextState, snapshot?.display.conversationId ?? null);
     }
   }
   if (didDrag) {
@@ -1024,8 +1201,8 @@ stageEl.addEventListener('pointerup', () => {
   if (currentPet.codex) {
     clickWaveUntil = performance.now() + 1400;
   } else if (currentPet.dsh && currentPet.dsh.clicks.length > 0) {
-    const clip = pickRandom(currentPet.dsh.clicks, currentVideoAnim);
-    if (clip) playDshVideo(currentPet, clip, true);
+    const clip = pickRandom(currentPet.dsh.clicks, frontVideoAnim || pendingVideoAnim);
+    if (clip) playDshVideo(currentPet, clip, true, 'click');
   }
 });
 
