@@ -33,6 +33,7 @@ const WAITING_TOOLS = new Set(['ask_question', 'ask_user_question']);
 
 const STALE_ACTIVE_MS = 10 * 60 * 1000;
 const WAVE_DURATION_MS = 3_000;
+const DONE_ANIM_DURATION_MS = 2_400;
 const VIRTUAL_LOOK_DURATION_MS = 3_500;
 const COMPUTER_USE_TOOL_RE =
   /(computer|cua|actuator|desktop|mouse|cursor|pointer|click|move|drag|scroll)/i;
@@ -289,6 +290,7 @@ export function readLatestTranscriptSummary(
 
 export interface SessionStateStoreOptions {
   bubbleDurationMs?: number;
+  autoHideDoneBubble?: boolean;
   now?: () => number;
 }
 
@@ -297,16 +299,32 @@ export class SessionStateStore {
   private readonly authoritativeTitles = new Map<string, string>();
   private readonly fallbackTitles = new Map<string, string>();
   private bubbleDurationMs: number;
+  private autoHideDoneBubble: boolean;
   private readonly now: () => number;
   private version = 1;
 
   constructor(options: SessionStateStoreOptions = {}) {
     this.bubbleDurationMs = options.bubbleDurationMs ?? 12_000;
+    this.autoHideDoneBubble = options.autoHideDoneBubble ?? false;
     this.now = options.now ?? (() => Date.now());
   }
 
   setBubbleDurationMs(ms: number): void {
     this.bubbleDurationMs = Math.max(3_000, Math.min(60_000, Math.round(ms)));
+  }
+
+  setAutoHideDoneBubble(enabled: boolean): void {
+    if (this.autoHideDoneBubble === enabled) return;
+    this.autoHideDoneBubble = enabled;
+    const ts = this.now();
+    let changed = false;
+    for (const entry of this.sessions.values()) {
+      if (entry.state === 'done') {
+        entry.expiresAt = enabled ? ts + this.bubbleDurationMs : null;
+        changed = true;
+      }
+    }
+    if (changed) this.version += 1;
   }
 
   getVersion(): number {
@@ -386,6 +404,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: ts + WAVE_DURATION_MS,
           waveUntil: ts + WAVE_DURATION_MS,
+          doneAnimUntil: null,
           lookTarget: null,
         });
         this.version += 1;
@@ -409,6 +428,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: null,
           waveUntil: null,
+          doneAnimUntil: null,
           lookTarget: activePrevLook,
         });
         this.version += 1;
@@ -430,6 +450,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: null,
           waveUntil: null,
+          doneAnimUntil: null,
           lookTarget: toolLook ?? activePrevLook,
         });
         this.version += 1;
@@ -452,6 +473,7 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: ts + Math.max(this.bubbleDurationMs, 15_000),
             waveUntil: null,
+            doneAnimUntil: null,
             lookTarget: null,
           });
         } else {
@@ -474,6 +496,7 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: null,
             waveUntil: null,
+            doneAnimUntil: null,
             lookTarget: toolLook ?? activePrevLook,
           });
         }
@@ -500,6 +523,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: null,
           waveUntil: null,
+          doneAnimUntil: null,
           lookTarget: activePrevLook,
         });
         this.version += 1;
@@ -535,6 +559,7 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: ts + Math.max(this.bubbleDurationMs, 15_000),
             waveUntil: null,
+            doneAnimUntil: null,
             lookTarget: null,
           });
         } else {
@@ -550,8 +575,9 @@ export class SessionStateStore {
             needsWindowFocus: false,
             canReply: true,
             updatedAt: ts,
-            expiresAt: ts + this.bubbleDurationMs,
+            expiresAt: this.autoHideDoneBubble ? ts + this.bubbleDurationMs : null,
             waveUntil: null,
+            doneAnimUntil: ts + DONE_ANIM_DURATION_MS,
             lookTarget: null,
           });
         }
@@ -585,14 +611,15 @@ export class SessionStateStore {
       updatedAt: ts,
       expiresAt: null,
       waveUntil: null,
+      doneAnimUntil: null,
       lookTarget: null,
     });
     this.version += 1;
   }
 
   /**
-   * Removes expired terminal states and stale inactive sessions.
-   * Returns true if any session was removed.
+   * Removes expired terminal states, expires finished celebration animations, and prunes stale active sessions.
+   * Returns true if any visible state changed.
    */
   prune(): boolean {
     const ts = this.now();
@@ -603,7 +630,16 @@ export class SessionStateStore {
         changed = true;
         continue;
       }
-      if (entry.expiresAt === null && ts - entry.updatedAt >= STALE_ACTIVE_MS) {
+      if (entry.doneAnimUntil !== null && ts >= entry.doneAnimUntil) {
+        entry.doneAnimUntil = null;
+        changed = true;
+      }
+      // Persistent completed bubbles wait for user confirmation; only stale in-flight sessions expire.
+      if (
+        entry.expiresAt === null &&
+        entry.state !== 'done' &&
+        ts - entry.updatedAt >= STALE_ACTIVE_MS
+      ) {
         this.sessions.delete(id);
         changed = true;
       }
@@ -662,8 +698,28 @@ export class SessionStateStore {
       updatedAt: entry.updatedAt,
     }));
 
+    // Pet character animation settles back to idle once a completed task's celebration loops finish,
+    // while its done bubble can remain visible until the user confirms/dismisses it.
+    let animState: PetState = 'idle';
+    let animPriority = -1;
+    let lookTarget: LookTarget | null = null;
+    for (const entry of ordered) {
+      const effectiveState: PetState =
+        entry.state === 'done' && (entry.doneAnimUntil === null || ts >= entry.doneAnimUntil)
+          ? 'idle'
+          : entry.state;
+      const p = STATE_PRIORITY[effectiveState];
+      if (p > animPriority) {
+        animPriority = p;
+        animState = effectiveState;
+      }
+      if (!lookTarget && entry.lookTarget && ts < entry.lookTarget.until) {
+        lookTarget = entry.lookTarget;
+      }
+    }
+
     return {
-      state: best.state,
+      state: animState,
       waving: best.waveUntil !== null && ts < best.waveUntil,
       conversationId: best.conversationId,
       workspaceName: best.workspaceName,
@@ -673,7 +729,7 @@ export class SessionStateStore {
       canReply: best.canReply,
       activeSessionCount: this.sessions.size,
       updatedAt: best.updatedAt,
-      lookTarget: best.lookTarget && ts < best.lookTarget.until ? best.lookTarget : null,
+      lookTarget,
       sessions,
     };
   }

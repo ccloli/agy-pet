@@ -603,13 +603,35 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
     lastItem: item,
   };
 
+  const confirmAndFocus = (): void => {
+    focusAntigravityHost();
+    // Clicking an expanded completed bubble counts as user confirmation and hides it
+    if (refs.lastItem.state === 'done' && replyOpenConvId !== convId) {
+      if (userPinnedConvId === convId) userPinnedConvId = null;
+      detailsEl.remove();
+      bubbleCards.delete(convId);
+      if (bubbleCards.size === 0) {
+        stackHovered = false;
+        bubbleStackEl.hidden = true;
+      } else {
+        const remaining = [...bubbleCards.values()];
+        if (!remaining.some((c) => c.detailsEl.open)) {
+          const last = remaining[remaining.length - 1];
+          if (last) last.detailsEl.open = true;
+        }
+      }
+      void postApi('/api/dismiss', { conversationId: convId });
+      refreshMousePassThrough();
+    }
+  };
+
   // Clicking an already-open card header focuses Antigravity instead of collapsing all cards;
   // clicking a collapsed card header natively expands it via exclusive <details name>.
   summaryEl.addEventListener('click', (e) => {
     if (e.target === closeBtn || closeBtn.contains(e.target as Node)) return;
     if (detailsEl.open) {
       e.preventDefault();
-      focusAntigravityHost();
+      confirmAndFocus();
     } else {
       userPinnedConvId = convId;
       if (replyOpenConvId && replyOpenConvId !== convId) {
@@ -629,7 +651,7 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   });
 
   detailEl.addEventListener('click', () => {
-    focusAntigravityHost();
+    confirmAndFocus();
   });
 
   closeBtn.addEventListener('click', (e) => {
@@ -862,6 +884,9 @@ stageEl.addEventListener('pointerdown', (e) => {
   lastScreenX = e.screenX;
   lastScreenY = e.screenY;
   stageEl.setPointerCapture(e.pointerId);
+  if (!snapshot?.config.lockPosition) {
+    window.agyPetBridge.startPetDrag();
+  }
 });
 
 stageEl.addEventListener('pointermove', (e) => {
@@ -900,7 +925,7 @@ stageEl.addEventListener('pointermove', (e) => {
         }
       }
     }
-    window.agyPetBridge.movePetBy(dx, dy);
+    window.agyPetBridge.updatePetDrag();
   }
 });
 
@@ -912,7 +937,7 @@ const finishDrag = (): void => {
   lastDragMoveTs = 0;
   stageEl.classList.remove('dragging');
   if (didDrag) {
-    void window.agyPetBridge.commitPetPosition();
+    void window.agyPetBridge.endPetDrag();
   }
   refreshMousePassThrough();
 };
@@ -994,6 +1019,12 @@ async function boot(): Promise<void> {
   window.agyPetBridge.onCursorUpdate((vec) => {
     lastCursor = vec;
     lastCursorTs = performance.now();
+  });
+
+  window.agyPetBridge.onLayoutHint((hint) => {
+    shellEl.dataset.bubblePlacement = hint.bubblePlacement;
+    shellEl.dataset.bubbleAlign = hint.bubbleAlign;
+    refreshMousePassThrough();
   });
 
   if (daemonUrl && daemonToken) {

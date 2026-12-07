@@ -13,9 +13,23 @@ export interface CursorVector {
   source: 'virtual' | 'user';
 }
 
+export interface LayoutHint {
+  bubblePlacement: 'top' | 'bottom';
+  bubbleAlign: 'left' | 'center' | 'right';
+}
+
 const bridge = {
   getConnection(): Promise<ElectronBridgeConfig> {
     return ipcRenderer.invoke('agy:get-connection') as Promise<ElectronBridgeConfig>;
+  },
+  startPetDrag(): void {
+    ipcRenderer.send('agy:drag-start');
+  },
+  updatePetDrag(): void {
+    ipcRenderer.send('agy:drag-move');
+  },
+  endPetDrag(): Promise<{ x: number; y: number } | null> {
+    return ipcRenderer.invoke('agy:drag-end') as Promise<{ x: number; y: number } | null>;
   },
   movePetBy(dx: number, dy: number): void {
     ipcRenderer.send('agy:pet-move-by', { dx, dy });
@@ -55,6 +69,11 @@ const bridge = {
     const listener = (_event: Electron.IpcRendererEvent, vec: CursorVector): void => handler(vec);
     ipcRenderer.on('agy:cursor-update', listener);
     return () => ipcRenderer.removeListener('agy:cursor-update', listener);
+  },
+  onLayoutHint(handler: (hint: LayoutHint) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, hint: LayoutHint): void => handler(hint);
+    ipcRenderer.on('agy:layout-hint', listener);
+    return () => ipcRenderer.removeListener('agy:layout-hint', listener);
   },
 };
 

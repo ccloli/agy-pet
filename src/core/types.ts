@@ -64,6 +64,7 @@ export interface AppConfig {
   lockPosition: boolean;
   visible: boolean;
   showBubble: boolean;
+  autoHideDoneBubble: boolean;
   cursorLook: boolean;
   bubbleDurationMs: number;
   position: WindowPosition | null;
@@ -113,6 +114,7 @@ export interface SessionEntry {
   updatedAt: number;
   expiresAt: number | null;
   waveUntil: number | null;
+  doneAnimUntil: number | null;
   lookTarget: LookTarget | null;
 }
 

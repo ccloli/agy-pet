@@ -88,6 +88,37 @@ body {
   gap: 8px;
 }
 
+.pet-shell[data-bubble-placement='bottom'] {
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+}
+
+.pet-shell[data-bubble-placement='bottom'] .bubble-stack {
+  flex-direction: column-reverse;
+}
+
+.pet-shell[data-bubble-placement='bottom'] .bubble-card:not([open]) + .bubble-card {
+  margin-top: 0;
+  margin-bottom: -6px;
+}
+
+.pet-shell[data-bubble-placement='bottom'] .bubble-card[open] + .bubble-card {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+
+.pet-shell[data-bubble-placement='bottom'] .bubble-card:not([open]) > .bubble-header {
+  padding: 11px 10px 7px 12px;
+}
+
+.pet-shell[data-bubble-align='left'] .bubble-stack {
+  align-self: flex-start;
+}
+
+.pet-shell[data-bubble-align='right'] .bubble-stack {
+  align-self: flex-end;
+}
+
 .bubble-stack {
   width: 100%;
   max-width: 276px;

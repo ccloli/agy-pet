@@ -16,6 +16,17 @@ import { join, resolve } from 'node:path';
 import { appendLog } from '../core/logger.ts';
 import type { DaemonSnapshot } from '../core/types.ts';
 import { focusAntigravityWindow } from '../daemon/window-focus.ts';
+import type { LayoutHint } from './preload.ts';
+
+// Suppress Electron's blocking native Error MessageBox for non-fatal main-process exceptions;
+// record full diagnostics to the plugin log file instead.
+process.on('uncaughtException', (err) => {
+  appendLog('electron', 'ERROR', `uncaughtException: ${err?.stack || err?.message || String(err)}`);
+});
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+  appendLog('electron', 'ERROR', `unhandledRejection: ${msg}`);
+});
 
 const DAEMON_URL = process.env.AGY_PET_DAEMON_URL?.trim() || '';
 const DAEMON_TOKEN = process.env.AGY_PET_DAEMON_TOKEN?.trim() || '';
@@ -42,6 +53,11 @@ let isQuitting = false;
 let currentExtraStackHeight = 0;
 let isIgnoringMouse = true;
 let lastDragActivityTs = 0;
+let isApplyingBounds = false;
+let dragOffsetX = 0;
+let dragOffsetY = 0;
+let isDragging = false;
+let currentLayoutHint: LayoutHint = { bubblePlacement: 'top', bubbleAlign: 'center' };
 
 function applyIgnoreMouse(ignore: boolean): void {
   if (!petWin || petWin.isDestroyed()) return;
@@ -51,6 +67,48 @@ function applyIgnoreMouse(ignore: boolean): void {
     petWin.setIgnoreMouseEvents(true, { forward: true });
   } else {
     petWin.setIgnoreMouseEvents(false);
+  }
+}
+
+function sendLayoutHint(hint: LayoutHint, force = false): void {
+  if (
+    !force &&
+    hint.bubblePlacement === currentLayoutHint.bubblePlacement &&
+    hint.bubbleAlign === currentLayoutHint.bubbleAlign
+  ) {
+    return;
+  }
+  currentLayoutHint = hint;
+  if (petWin && !petWin.isDestroyed()) {
+    petWin.webContents.send('agy:layout-hint', hint);
+  }
+}
+
+function setPetBoundsSafe(x: number, y: number, width: number, height: number): void {
+  if (!petWin || petWin.isDestroyed()) return;
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height)
+  ) {
+    return;
+  }
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const rw = Math.max(240, Math.round(width));
+  const rh = Math.max(280, Math.round(height));
+  isApplyingBounds = true;
+  try {
+    petWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
+  } catch (err) {
+    appendLog(
+      'electron',
+      'WARN',
+      `setBounds(${rx},${ry},${rw},${rh}) failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    isApplyingBounds = false;
   }
 }
 
@@ -70,43 +128,91 @@ function petWindowDimensions(scale: number, extraHeight = 0): { width: number; h
   };
 }
 
+function distanceToRect(px: number, py: number, rect: Electron.Rectangle): number {
+  const dx = px < rect.x ? rect.x - px : px > rect.x + rect.width ? px - (rect.x + rect.width) : 0;
+  const dy =
+    py < rect.y ? rect.y - py : py > rect.y + rect.height ? py - (rect.y + rect.height) : 0;
+  return Math.hypot(dx, dy);
+}
+
+function pickNearestDisplay(px: number, py: number): Electron.Display {
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  if (displays.length === 0) return primary;
+
+  const exact = displays.find(
+    (d) =>
+      px >= d.bounds.x &&
+      px < d.bounds.x + d.bounds.width &&
+      py >= d.bounds.y &&
+      py < d.bounds.y + d.bounds.height,
+  );
+  if (exact) return exact;
+
+  let best = displays[0]!;
+  let bestDist = distanceToRect(px, py, best.workArea);
+  for (let i = 1; i < displays.length; i += 1) {
+    const candidate = displays[i]!;
+    const dist = distanceToRect(px, py, candidate.workArea);
+    if (dist < bestDist) {
+      best = candidate;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 function clampWindowPosition(
   pos: { x: number; y: number } | null,
   width: number,
   height: number,
-): { x: number; y: number } {
-  const displays = screen.getAllDisplays();
+  scale = latestSnapshot?.config.scale ?? 1,
+): { x: number; y: number; layout: LayoutHint } {
   const primary = screen.getPrimaryDisplay();
 
-  if (!pos) {
+  if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
     const wa = primary.workArea;
-    return {
-      x: Math.round(wa.x + wa.width - width - 24),
-      y: Math.round(wa.y + wa.height - height - 24),
-    };
+    const x = Math.round(wa.x + wa.width - width - 16);
+    const y = Math.round(wa.y + wa.height - height - 12);
+    return { x, y, layout: { bubblePlacement: 'top', bubbleAlign: 'left' } };
   }
 
-  // Pick display closest to saved center
-  const cx = pos.x + width / 2;
-  const cy = pos.y + height / 2;
-  const target =
-    displays.find(
-      (d) =>
-        cx >= d.workArea.x &&
-        cx <= d.workArea.x + d.workArea.width &&
-        cy >= d.workArea.y &&
-        cy <= d.workArea.y + d.workArea.height,
-    ) ?? primary;
-
+  // Anchor display selection on the pet's body rather than the transparent top bubble area,
+  // so dragging near edges of a smaller lower display stays on that display.
+  const petCx = pos.x + width / 2;
+  const petCy =
+    currentLayoutHint.bubblePlacement === 'bottom'
+      ? pos.y + Math.round(96 * scale)
+      : pos.y + height - Math.round(96 * scale);
+  const target = pickNearestDisplay(petCx, petCy);
   const wa = target.workArea;
+
+  const clampedX =
+    width >= wa.width ? wa.x : Math.round(Math.min(Math.max(pos.x, wa.x), wa.x + wa.width - width));
+  const clampedY =
+    height >= wa.height
+      ? wa.y
+      : Math.round(Math.min(Math.max(pos.y, wa.y), wa.y + wa.height - height));
+
+  let bubbleAlign: LayoutHint['bubbleAlign'] = 'center';
+  if (wa.x + wa.width - (clampedX + width) <= 24) {
+    bubbleAlign = 'left';
+  } else if (clampedX - wa.x <= 24) {
+    bubbleAlign = 'right';
+  }
+
+  // Flip bubbles below the pet if user drags the window up against the monitor's top edge
+  let bubblePlacement: LayoutHint['bubblePlacement'] = currentLayoutHint.bubblePlacement;
+  if (pos.y < wa.y - 24) {
+    bubblePlacement = 'bottom';
+  } else if (clampedY > wa.y + 40) {
+    bubblePlacement = 'top';
+  }
+
   return {
-    x: Math.round(
-      Math.min(
-        Math.max(pos.x, wa.x - Math.round(width * 0.25)),
-        wa.x + wa.width - Math.round(width * 0.75),
-      ),
-    ),
-    y: Math.round(Math.min(Math.max(pos.y, wa.y), wa.y + wa.height - Math.round(height * 0.65))),
+    x: clampedX,
+    y: clampedY,
+    layout: { bubblePlacement, bubbleAlign },
   };
 }
 
@@ -215,6 +321,17 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
       },
     },
     {
+      label: '任务完成后自动隐藏气泡',
+      type: 'checkbox',
+      checked: cfg?.autoHideDoneBubble ?? false,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ autoHideDoneBubble: item.checked }),
+        });
+      },
+    },
+    {
       label: '跟随鼠标注视',
       type: 'checkbox',
       checked: cfg?.cursorLook ?? true,
@@ -289,14 +406,19 @@ function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const stackHeightChanged = nextExtraHeight !== currentExtraStackHeight;
 
   if (scaleChanged || stackHeightChanged) {
+    const prevDim = petWindowDimensions(prevScale ?? snap.config.scale, currentExtraStackHeight);
     currentExtraStackHeight = nextExtraHeight;
     const { width, height } = petWindowDimensions(snap.config.scale, nextExtraHeight);
     const bounds = petWin.getBounds();
-    // Anchor bottom-center so pet stays grounded while resizing or stacking bubbles upward
-    const nextX = Math.round(bounds.x + (bounds.width - width) / 2);
-    const nextY = Math.round(bounds.y + (bounds.height - height));
-    const clamped = clampWindowPosition({ x: nextX, y: nextY }, width, height);
-    petWin.setBounds({ x: clamped.x, y: clamped.y, width, height }, false);
+    // Anchor on the pet's end of the window (bottom when bubbles are on top; top when bubbles are below)
+    const nextX = Math.round(bounds.x + (prevDim.width - width) / 2);
+    const nextY =
+      currentLayoutHint.bubblePlacement === 'bottom'
+        ? bounds.y
+        : Math.round(bounds.y + (prevDim.height - height));
+    const clamped = clampWindowPosition({ x: nextX, y: nextY }, width, height, snap.config.scale);
+    setPetBoundsSafe(clamped.x, clamped.y, width, height);
+    sendLayoutHint(clamped.layout);
   }
 }
 
@@ -376,7 +498,8 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
   const initialPos = initial?.config.position
     ? { x: initial.config.position.x, y: initial.config.position.y - currentExtraStackHeight }
     : null;
-  const pos = clampWindowPosition(initialPos, width, height);
+  const pos = clampWindowPosition(initialPos, width, height, scale);
+  currentLayoutHint = pos.layout;
 
   petWin = new BrowserWindow({
     x: pos.x,
@@ -421,8 +544,26 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
     if (!petWin || petWin.isDestroyed()) return;
     isIgnoringMouse = true;
     petWin.setIgnoreMouseEvents(true, { forward: true });
+    sendLayoutHint(currentLayoutHint, true);
     if (latestSnapshot?.config.visible !== false) {
       petWin.showInactive();
+    }
+  });
+
+  // Prevent Windows mixed-DPI WM_DPICHANGED from silently inflating the transparent window size
+  petWin.on('resize', () => {
+    if (isApplyingBounds || !petWin || petWin.isDestroyed()) return;
+    const expected = petWindowDimensions(
+      latestSnapshot?.config.scale ?? 1,
+      currentExtraStackHeight,
+    );
+    const cur = petWin.getBounds();
+    if (Math.abs(cur.width - expected.width) > 1 || Math.abs(cur.height - expected.height) > 1) {
+      queueMicrotask(() => {
+        if (!petWin || petWin.isDestroyed()) return;
+        const latest = petWin.getBounds();
+        setPetBoundsSafe(latest.x, latest.y, expected.width, expected.height);
+      });
     }
   });
 
@@ -524,9 +665,12 @@ function startCursorTracking(): void {
     if (activePet?.format !== 'codex-v2') return;
 
     const scale = latestSnapshot?.config.scale ?? 1;
-    // Pet center sits near the lower half of the compact window
+    // Pet center sits near the pet's end of the compact window
     const petCx = bounds.x + bounds.width / 2;
-    const petCy = bounds.y + bounds.height - Math.round(96 * scale);
+    const petCy =
+      currentLayoutHint.bubblePlacement === 'bottom'
+        ? bounds.y + Math.round(96 * scale)
+        : bounds.y + bounds.height - Math.round(96 * scale);
 
     // Priority 1: Computer Use virtual pointer coordinates (independent of user-cursor toggle)
     const virtualTarget = latestSnapshot?.display.lookTarget;
@@ -572,32 +716,71 @@ function registerIpcHandlers(): void {
     platform: process.platform,
   }));
 
-  ipcMain.on('agy:pet-move-by', (_event, delta: { dx: number; dy: number }) => {
-    if (!petWin || petWin.isDestroyed()) return;
-    if (latestSnapshot?.config.lockPosition) return;
-    lastDragActivityTs = Date.now();
-    const bounds = petWin.getBounds();
-    const nx = Math.round(bounds.x + delta.dx);
-    const ny = Math.round(bounds.y + delta.dy);
-    petWin.setPosition(nx, ny, false);
-  });
-
-  ipcMain.handle('agy:pet-commit-position', async () => {
+  const commitPosition = async (): Promise<{ x: number; y: number } | null> => {
     if (!petWin || petWin.isDestroyed()) return null;
+    isDragging = false;
     lastDragActivityTs = 0;
+    const scale = latestSnapshot?.config.scale ?? 1;
+    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
     const bounds = petWin.getBounds();
-    const clamped = clampWindowPosition({ x: bounds.x, y: bounds.y }, bounds.width, bounds.height);
-    if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
-      petWin.setPosition(clamped.x, clamped.y, false);
-    }
+    const clamped = clampWindowPosition({ x: bounds.x, y: bounds.y }, width, height, scale);
+    setPetBoundsSafe(clamped.x, clamped.y, width, height);
+    sendLayoutHint(clamped.layout);
     // Normalize saved y to base window height so multi-session headroom never drifts saved position
-    const savedPos = { x: clamped.x, y: clamped.y + currentExtraStackHeight };
+    const savedY =
+      clamped.layout.bubblePlacement === 'bottom' ? clamped.y : clamped.y + currentExtraStackHeight;
+    const savedPos = { x: clamped.x, y: savedY };
     await daemonRequest('/api/config', {
       method: 'PATCH',
       body: JSON.stringify({ position: savedPos }),
     });
     return savedPos;
+  };
+
+  ipcMain.on('agy:drag-start', () => {
+    if (!petWin || petWin.isDestroyed()) return;
+    if (latestSnapshot?.config.lockPosition) return;
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = petWin.getBounds();
+    dragOffsetX = cursor.x - bounds.x;
+    dragOffsetY = cursor.y - bounds.y;
+    isDragging = true;
+    lastDragActivityTs = Date.now();
   });
+
+  ipcMain.on('agy:drag-move', () => {
+    if (!petWin || petWin.isDestroyed() || !isDragging) return;
+    if (latestSnapshot?.config.lockPosition) return;
+    lastDragActivityTs = Date.now();
+    const cursor = screen.getCursorScreenPoint();
+    const scale = latestSnapshot?.config.scale ?? 1;
+    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
+    setPetBoundsSafe(cursor.x - dragOffsetX, cursor.y - dragOffsetY, width, height);
+  });
+
+  ipcMain.handle('agy:drag-end', () => commitPosition());
+
+  ipcMain.on('agy:pet-move-by', (_event, delta: { dx?: number; dy?: number } | null) => {
+    if (!petWin || petWin.isDestroyed()) return;
+    if (latestSnapshot?.config.lockPosition) return;
+    const dx = delta?.dx;
+    const dy = delta?.dy;
+    if (
+      typeof dx !== 'number' ||
+      typeof dy !== 'number' ||
+      !Number.isFinite(dx) ||
+      !Number.isFinite(dy)
+    ) {
+      return;
+    }
+    lastDragActivityTs = Date.now();
+    const scale = latestSnapshot?.config.scale ?? 1;
+    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
+    const bounds = petWin.getBounds();
+    setPetBoundsSafe(bounds.x + dx, bounds.y + dy, width, height);
+  });
+
+  ipcMain.handle('agy:pet-commit-position', () => commitPosition());
 
   ipcMain.on('agy:show-context-menu', () => {
     if (!petWin || petWin.isDestroyed()) return;

@@ -279,13 +279,14 @@ async function main(): Promise<void> {
 
   server.tool(
     'update_pet_settings',
-    'Update desktop pet display preferences (scale, opacity, alwaysOnTop, lockPosition, showBubble, cursorLook, bubbleDurationMs).',
+    'Update desktop pet display preferences (scale, opacity, alwaysOnTop, lockPosition, showBubble, autoHideDoneBubble, cursorLook, bubbleDurationMs).',
     {
       scale: z.number().min(0.5).max(2.0).optional(),
       opacity: z.number().min(0.3).max(1.0).optional(),
       alwaysOnTop: z.boolean().optional(),
       lockPosition: z.boolean().optional(),
       showBubble: z.boolean().optional(),
+      autoHideDoneBubble: z.boolean().optional(),
       cursorLook: z.boolean().optional(),
       bubbleDurationMs: z.number().int().min(3000).max(60000).optional(),
     },

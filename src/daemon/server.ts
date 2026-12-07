@@ -160,7 +160,10 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
   const tokenBuf = Buffer.from(token);
 
   let config: AppConfig = loadConfig(options.dataDir);
-  const store = new SessionStateStore({ bubbleDurationMs: config.bubbleDurationMs });
+  const store = new SessionStateStore({
+    bubbleDurationMs: config.bubbleDurationMs,
+    autoHideDoneBubble: config.autoHideDoneBubble,
+  });
   const titleResolver = new ConversationTitleResolver(env);
   let pets: PetRecord[] = discoverAllPets({
     pluginRoot: options.pluginRoot,
@@ -451,6 +454,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
           patch.customDshPaths !== undefined;
         config = saveConfig(options.dataDir, patch);
         store.setBubbleDurationMs(config.bubbleDurationMs);
+        store.setAutoHideDoneBubble(config.autoHideDoneBubble);
         if (discoveryChanged) rescanPets();
         broadcastSnapshot();
         sendJson(res, 200, { ok: true, config });

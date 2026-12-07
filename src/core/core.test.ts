@@ -197,7 +197,11 @@ test('transcript helpers extract Antigravity PLANNER_RESPONSE dialogue and first
 
 test('SessionStateStore prioritizes waiting > error > done > working > review > thinking and expires terminal states', () => {
   let clock = 1000;
-  const store = new SessionStateStore({ bubbleDurationMs: 10_000, now: () => clock });
+  const store = new SessionStateStore({
+    bubbleDurationMs: 10_000,
+    autoHideDoneBubble: true,
+    now: () => clock,
+  });
 
   store.applyHook({
     hookEventName: 'PreInvocation',
@@ -224,7 +228,7 @@ test('SessionStateStore prioritizes waiting > error > done > working > review > 
   assert.equal(waiting.sessions[0]?.conversationId, 'c2');
   assert.equal(waiting.sessions[1]?.conversationId, 'c1');
 
-  // c2 finishes normally -> done beats c1 thinking
+  // c2 finishes normally -> done animation celebrates briefly then yields to c1 thinking
   clock += 500;
   store.applyHook({
     hookEventName: 'Stop',
@@ -235,10 +239,39 @@ test('SessionStateStore prioritizes waiting > error > done > working > review > 
   assert.equal(done.state, 'done');
   assert.equal(done.canReply, true);
 
-  // After bubbleDurationMs, c2 expires and c1 thinking surfaces again
-  clock += 11_000;
+  // After celebration loops (~2.4s), pet animation settles back to c1 thinking while c2 done bubble remains
+  clock += 3_000;
+  assert.equal(store.getDisplayState().state, 'thinking');
+  assert.equal(store.getDisplayState().sessions[0]?.conversationId, 'c2');
+  assert.equal(store.getDisplayState().sessions[0]?.state, 'done');
+
+  // After bubbleDurationMs, c2 expires (since autoHideDoneBubble=true) and only c1 remains
+  clock += 8_000;
   assert.equal(store.getDisplayState().state, 'thinking');
   assert.equal(store.getDisplayState().conversationId, 'c1');
+  assert.equal(store.getDisplayState().sessions.length, 1);
+
+  // When autoHideDoneBubble=false (default), done bubble persists indefinitely while pet returns to idle
+  const persistentStore = new SessionStateStore({
+    bubbleDurationMs: 10_000,
+    autoHideDoneBubble: false,
+    now: () => clock,
+  });
+  persistentStore.applyHook({
+    hookEventName: 'Stop',
+    conversationId: 'c-persist',
+    terminationReason: 'NO_TOOL_CALL',
+  });
+  assert.equal(persistentStore.getDisplayState().state, 'done');
+  clock += 3_000;
+  assert.equal(persistentStore.getDisplayState().state, 'idle');
+  assert.equal(persistentStore.getDisplayState().sessions.length, 1);
+  assert.equal(persistentStore.getDisplayState().sessions[0]?.state, 'done');
+  // Still persists well beyond STALE_ACTIVE_MS until user dismisses
+  clock += 20 * 60 * 1000;
+  assert.equal(persistentStore.getDisplayState().sessions.length, 1);
+  assert.equal(persistentStore.dismissBubble('c-persist'), true);
+  assert.equal(persistentStore.getDisplayState().sessions.length, 0);
 
   // Computer Use tool coordinates populate lookTarget and expire automatically
   assert.equal(extractVirtualCursorTarget('read_file', { x: 10, y: 20 }, clock), null);
