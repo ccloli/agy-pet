@@ -19,6 +19,36 @@ export async function probeReplyBridge(
   }
 }
 
+export async function fetchConversationTitleViaBridge(
+  conversationId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ title: string; authoritative: boolean } | null> {
+  const info = readJsonIfExists<ReplyBridgeInfo>(replyBridgeInfoPath(env));
+  if (!info || typeof info.port !== 'number' || typeof info.token !== 'string') {
+    return null;
+  }
+  try {
+    const resp = await fetch(
+      `http://127.0.0.1:${info.port}/conversation?id=${encodeURIComponent(conversationId)}`,
+      {
+        headers: { 'x-agy-pet-token': info.token },
+        signal: AbortSignal.timeout(1_200),
+      },
+    );
+    if (!resp.ok) return null;
+    const body = (await resp.json()) as {
+      ok?: boolean;
+      title?: string;
+      authoritative?: boolean;
+    };
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!body.ok || !title) return null;
+    return { title, authoritative: Boolean(body.authoritative) };
+  } catch {
+    return null;
+  }
+}
+
 export async function sendReplyViaBridge(
   conversationId: string,
   text: string,

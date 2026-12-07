@@ -17,6 +17,113 @@ const execFileAsync = promisify(execFile);
 const MAX_REPLY_CHARS = 4_000;
 const MAX_BODY_BYTES = 32 * 1024;
 
+interface GetConversationResponse {
+  annotations?: { title?: string };
+  state?: { summary?: string };
+  conversation?: {
+    annotations?: { title?: string };
+    state?: { summary?: string };
+  };
+}
+
+async function fetchConversationInfo(conversationId: string): Promise<{
+  ok: boolean;
+  title?: string;
+  authoritative?: boolean;
+  summary?: string;
+  error?: string;
+  status?: number;
+}> {
+  const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+  const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+  if (!lsAddress || !csrfToken) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'ANTIGRAVITY_LS_ADDRESS or ANTIGRAVITY_CSRF_TOKEN unavailable in sidecar',
+    };
+  }
+  try {
+    const resp = await fetch(`http://${lsAddress}/product.v1.ConversationService/GetConversation`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'connect-protocol-version': '1',
+        'x-antigravity-csrf-token': csrfToken,
+      },
+      body: JSON.stringify({ conversationId }),
+      signal: AbortSignal.timeout(1_500),
+    });
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, error: `GetConversation HTTP ${resp.status}` };
+    }
+    const data = (await resp.json()) as GetConversationResponse;
+    const conv = data.conversation ?? data;
+    const annotationsTitle = (conv.annotations?.title ?? '').replace(/\s+/g, ' ').trim();
+    const summary = (conv.state?.summary ?? '').replace(/\s+/g, ' ').trim();
+    return {
+      ok: true,
+      title: annotationsTitle || summary,
+      authoritative: annotationsTitle.length > 0,
+      summary,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : 'GetConversation failed',
+    };
+  }
+}
+
+async function invokeAgentApiSendMessage(
+  agentapiBin: string,
+  conversationId: string,
+  text: string,
+): Promise<void> {
+  // Safe execFile invocation — no shell string interpolation of user text.
+  // Supports .mjs/.js override scripts via process.execPath (for tests).
+  const isNodeScript = /\.(?:m?js)$/i.test(agentapiBin);
+  if (isNodeScript) {
+    await execFileAsync(
+      process.execPath,
+      [agentapiBin, 'send-message', '--as-user', conversationId, text],
+      { timeout: 15_000, windowsHide: true },
+    );
+    return;
+  }
+
+  // On Windows, Antigravity ships `agentapi.bat` on PATH, which Node's execFile cannot launch directly.
+  // Pass arguments purely via environment variables to avoid shell/quoting interpolation.
+  if (process.platform === 'win32' && !/\.exe$/i.test(agentapiBin)) {
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '& $env:AGY_AGENTAPI_BIN send-message --as-user $env:AGY_REPLY_CONV_ID $env:AGY_REPLY_TEXT',
+      ],
+      {
+        timeout: 15_000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AGY_AGENTAPI_BIN: agentapiBin,
+          AGY_REPLY_CONV_ID: conversationId,
+          AGY_REPLY_TEXT: text,
+        },
+      },
+    );
+    return;
+  }
+
+  await execFileAsync(agentapiBin, ['send-message', '--as-user', conversationId, text], {
+    timeout: 15_000,
+    windowsHide: true,
+  });
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -64,14 +171,16 @@ async function main(): Promise<void> {
       return;
     }
 
-    const pathname = new URL(req.url ?? '/', `http://127.0.0.1:${localPort}`).pathname;
+    const url = new URL(req.url ?? '/', `http://127.0.0.1:${localPort}`);
+    const pathname = url.pathname;
     if (pathname === '/health' && req.method === 'GET') {
-      sendJson(res, 200, { ok: true, pid: process.pid });
-      return;
-    }
-
-    if (pathname !== '/send' || req.method !== 'POST') {
-      sendJson(res, 404, { ok: false, error: 'Not found' });
+      sendJson(res, 200, {
+        ok: true,
+        pid: process.pid,
+        hasLsCredentials: Boolean(
+          process.env.ANTIGRAVITY_LS_ADDRESS?.trim() && process.env.ANTIGRAVITY_CSRF_TOKEN?.trim(),
+        ),
+      });
       return;
     }
 
@@ -82,6 +191,28 @@ async function main(): Promise<void> {
       !timingSafeEqual(Buffer.from(supplied), tokenBuf)
     ) {
       sendJson(res, 403, { ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    if (pathname === '/conversation' && req.method === 'GET') {
+      const conversationId = (url.searchParams.get('id') ?? '').trim();
+      if (!conversationId || conversationId.length > 128) {
+        sendJson(res, 400, { ok: false, error: 'Invalid conversationId' });
+        return;
+      }
+      const info = await fetchConversationInfo(conversationId);
+      sendJson(res, info.ok ? 200 : (info.status ?? 500), info);
+      return;
+    }
+
+    if (pathname === '/shutdown' && req.method === 'POST') {
+      sendJson(res, 200, { ok: true });
+      queueMicrotask(() => cleanup());
+      return;
+    }
+
+    if (pathname !== '/send' || req.method !== 'POST') {
+      sendJson(res, 404, { ok: false, error: 'Not found' });
       return;
     }
 
@@ -99,17 +230,7 @@ async function main(): Promise<void> {
         return;
       }
 
-      // Safe execFile invocation with argument array — no shell interpolation.
-      // Supports .mjs/.js override scripts via process.execPath without needing .cmd wrappers on Windows.
-      const isNodeScript = /\.(?:m?js)$/i.test(agentapiBin);
-      const bin = isNodeScript ? process.execPath : agentapiBin;
-      const args = isNodeScript
-        ? [agentapiBin, 'send-message', conversationId, text]
-        : ['send-message', conversationId, text];
-      await execFileAsync(bin, args, {
-        timeout: 15_000,
-        windowsHide: true,
-      });
+      await invokeAgentApiSendMessage(agentapiBin, conversationId, text);
       sendJson(res, 200, { ok: true });
     } catch (err) {
       sendJson(res, 500, {
@@ -137,7 +258,9 @@ async function main(): Promise<void> {
     startedAt: new Date().toISOString(),
   };
   writePrivateJson(infoPath, info);
-  console.error(`[agy-pet reply-bridge] listening on http://127.0.0.1:${port}`);
+  console.error(
+    `[agy-pet reply-bridge] listening on http://127.0.0.1:${port} (ls=${Boolean(process.env.ANTIGRAVITY_LS_ADDRESS?.trim())}, csrf=${Boolean(process.env.ANTIGRAVITY_CSRF_TOKEN?.trim())})`,
+  );
 
   const cleanup = (): void => {
     const current = readJsonIfExists<ReplyBridgeInfo>(infoPath);

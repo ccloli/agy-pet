@@ -177,12 +177,16 @@ export function readFirstUserPromptTitle(transcriptPath?: string): string | null
  * Supports Antigravity's native `{ type: "PLANNER_RESPONSE", content: "..." }` entries
  * as well as legacy response/message fields.
  */
-export function readLatestTranscriptSummary(transcriptPath?: string): string | null {
+export function readLatestTranscriptSummary(
+  transcriptPath?: string,
+  options?: { currentTurnOnly?: boolean },
+): string | null {
   if (!transcriptPath) return null;
+  const currentTurnOnly = options?.currentTurnOnly ?? true;
   try {
     const raw = readFileSync(transcriptPath, 'utf8');
     const lines = raw.trim().split(/\r?\n/);
-    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i -= 1) {
+    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 60); i -= 1) {
       const line = lines[i]?.trim();
       if (!line) continue;
       let parsed: Record<string, unknown>;
@@ -193,8 +197,12 @@ export function readLatestTranscriptSummary(transcriptPath?: string): string | n
       }
 
       const entryType = typeof parsed.type === 'string' ? parsed.type.toUpperCase() : '';
-      // Skip non-assistant entries (tool output GENERIC, USER_INPUT, SYSTEM_MESSAGE)
-      if (entryType === 'USER_INPUT' || entryType === 'SYSTEM_MESSAGE' || entryType === 'GENERIC') {
+      if (entryType === 'USER_INPUT') {
+        if (currentTurnOnly) break;
+        continue;
+      }
+      // Skip non-assistant entries (tool output GENERIC, SYSTEM_MESSAGE)
+      if (entryType === 'SYSTEM_MESSAGE' || entryType === 'GENERIC') {
         continue;
       }
 
@@ -230,7 +238,8 @@ export interface SessionStateStoreOptions {
 
 export class SessionStateStore {
   private readonly sessions = new Map<string, SessionEntry>();
-  private readonly conversationTitles = new Map<string, string>();
+  private readonly authoritativeTitles = new Map<string, string>();
+  private readonly fallbackTitles = new Map<string, string>();
   private bubbleDurationMs: number;
   private readonly now: () => number;
   private version = 1;
@@ -249,21 +258,36 @@ export class SessionStateStore {
   }
 
   /**
-   * Stores an authoritative conversation title (e.g. from ConversationService)
+   * Stores a conversation title resolved from Antigravity's ConversationService
    * and refreshes any active session entry for that conversation.
    */
-  setConversationTitle(conversationId: string, title: string): boolean {
-    const cleaned = truncate(title, 48);
+  setConversationTitle(conversationId: string, title: string, authoritative = true): boolean {
+    const cleaned = truncate(title, 120);
     if (!cleaned) return false;
-    const prevTitle = this.conversationTitles.get(conversationId);
-    this.conversationTitles.set(conversationId, cleaned);
+    if (authoritative) {
+      const prevTitle = this.authoritativeTitles.get(conversationId);
+      this.authoritativeTitles.set(conversationId, cleaned);
+      const entry = this.sessions.get(conversationId);
+      if (entry && entry.title !== cleaned) {
+        entry.title = cleaned;
+        this.version += 1;
+        return true;
+      }
+      return prevTitle !== cleaned;
+    }
+
+    if (this.authoritativeTitles.has(conversationId)) {
+      return false;
+    }
+    const prevFallback = this.fallbackTitles.get(conversationId);
+    this.fallbackTitles.set(conversationId, cleaned);
     const entry = this.sessions.get(conversationId);
     if (entry && entry.title !== cleaned) {
       entry.title = cleaned;
       this.version += 1;
       return true;
     }
-    return prevTitle !== cleaned;
+    return prevFallback !== cleaned;
   }
 
   private resolveTitle(
@@ -272,19 +296,13 @@ export class SessionStateStore {
     fallback: string,
     prevTitle?: string,
   ): string {
-    const known = this.conversationTitles.get(conversationId);
-    if (known) return known;
+    const authoritative = this.authoritativeTitles.get(conversationId);
+    if (authoritative) return authoritative;
+    const knownFallback = this.fallbackTitles.get(conversationId);
+    if (knownFallback) return knownFallback;
     if (prevTitle && prevTitle !== fallback) return prevTitle;
-    const fromTranscript = readFirstUserPromptTitle(payload.transcriptPath);
-    if (fromTranscript) {
-      this.conversationTitles.set(conversationId, fromTranscript);
-      return fromTranscript;
-    }
-    if (typeof payload.lastUserInput === 'string' && payload.lastUserInput.trim() !== '') {
-      const t = truncate(payload.lastUserInput, 44);
-      this.conversationTitles.set(conversationId, t);
-      return t;
-    }
+    const workspace = extractWorkspaceName(payload);
+    if (workspace) return workspace;
     return prevTitle || fallback;
   }
 
@@ -317,15 +335,16 @@ export class SessionStateStore {
       }
 
       case 'PreInvocation': {
-        const promptHint =
-          typeof payload.lastUserInput === 'string' && payload.lastUserInput.trim() !== ''
-            ? truncate(payload.lastUserInput, 90)
-            : '正在思考方案…';
+        // Never display the user's latest prompt in the bubble — keep active agent status or default.
+        const detail =
+          prev && prev.state !== 'idle' && prev.state !== 'done' && prev.detail
+            ? prev.detail
+            : '正在思考中…';
         this.sessions.set(conversationId, {
           conversationId,
           state: 'thinking',
           title: this.resolveTitle(conversationId, payload, '思考中', prev?.title),
-          detail: promptHint,
+          detail,
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
           canReply: false,
@@ -403,12 +422,14 @@ export class SessionStateStore {
         if (prev && (prev.state === 'waiting' || prev.state === 'error')) {
           return false;
         }
-        const interimReply = readLatestTranscriptSummary(payload.transcriptPath);
+        const interimReply = readLatestTranscriptSummary(payload.transcriptPath, {
+          currentTurnOnly: true,
+        });
         this.sessions.set(conversationId, {
           conversationId,
           state: 'thinking',
           title: this.resolveTitle(conversationId, payload, '对话中', prev?.title),
-          detail: interimReply || prev?.detail || '正在生成回复…',
+          detail: interimReply || prev?.detail || '正在思考中…',
           workspaceName: workspaceName || prev?.workspaceName || '',
           needsWindowFocus: false,
           canReply: false,
@@ -451,7 +472,9 @@ export class SessionStateStore {
             waveUntil: null,
           });
         } else {
-          const latestReply = readLatestTranscriptSummary(payload.transcriptPath);
+          const latestReply = readLatestTranscriptSummary(payload.transcriptPath, {
+            currentTurnOnly: true,
+          });
           this.sessions.set(conversationId, {
             conversationId,
             state: 'done',
@@ -477,14 +500,18 @@ export class SessionStateStore {
   /**
    * Mark a conversation as actively thinking right after user sends a text reply from the bubble.
    */
-  markReplied(conversationId: string, replyText: string): void {
+  markReplied(conversationId: string, _replyText: string): void {
     const prev = this.sessions.get(conversationId);
     const ts = this.now();
     this.sessions.set(conversationId, {
       conversationId,
       state: 'thinking',
-      title: this.conversationTitles.get(conversationId) || prev?.title || '对话',
-      detail: truncate(replyText, 90),
+      title:
+        this.authoritativeTitles.get(conversationId) ||
+        this.fallbackTitles.get(conversationId) ||
+        prev?.title ||
+        '对话',
+      detail: '正在思考中…',
       workspaceName: prev?.workspaceName ?? '',
       needsWindowFocus: false,
       canReply: false,

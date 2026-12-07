@@ -381,7 +381,9 @@ function syncBubble(snap: DaemonSnapshot): void {
     return;
   }
 
-  bubbleTitleEl.textContent = display.title || '对话';
+  const resolvedTitle = display.title || '对话';
+  bubbleTitleEl.textContent = resolvedTitle;
+  bubbleTitleEl.title = resolvedTitle;
   bubbleDetailEl.textContent = display.detail;
 
   const canShowReply =

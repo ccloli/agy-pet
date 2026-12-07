@@ -1,3 +1,6 @@
+import { appendLog } from '../core/logger.ts';
+import { fetchConversationTitleViaBridge } from './reply-client.ts';
+
 interface GetConversationResponse {
   annotations?: { title?: string };
   state?: { summary?: string };
@@ -9,18 +12,28 @@ interface GetConversationResponse {
 
 interface CacheItem {
   title: string;
+  authoritative: boolean;
   fetchedAt: number;
 }
 
-const CACHE_TTL_MS = 30_000;
+const AUTHORITATIVE_TTL_MS = 30_000;
+const FALLBACK_TTL_MS = 5_000;
+
+function cleanTitle(raw: string): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 120 ? `${cleaned.slice(0, 119)}…` : cleaned;
+}
 
 export class ConversationTitleResolver {
   private readonly cache = new Map<string, CacheItem>();
   private readonly inflight = new Set<string>();
+  private readonly env: NodeJS.ProcessEnv;
   private lsAddress = '';
   private csrfToken = '';
+  private loggedNoCreds = false;
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
+    this.env = env;
     this.updateCredentials(env.ANTIGRAVITY_LS_ADDRESS, env.ANTIGRAVITY_CSRF_TOKEN);
   }
 
@@ -33,56 +46,105 @@ export class ConversationTitleResolver {
     }
   }
 
-  getCached(conversationId: string): string | null {
+  getCached(conversationId: string): { title: string; authoritative: boolean } | null {
     const item = this.cache.get(conversationId);
-    return item?.title || null;
+    if (!item?.title) return null;
+    return { title: item.title, authoritative: item.authoritative };
+  }
+
+  private async fetchDirect(
+    conversationId: string,
+  ): Promise<{ title: string; authoritative: boolean } | null> {
+    if (!this.lsAddress || !this.csrfToken) return null;
+    const url = `http://${this.lsAddress}/product.v1.ConversationService/GetConversation`;
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'connect-protocol-version': '1',
+          'x-antigravity-csrf-token': this.csrfToken,
+        },
+        body: JSON.stringify({ conversationId }),
+        signal: AbortSignal.timeout(1_200),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as GetConversationResponse;
+      const conv = data.conversation ?? data;
+      const annotationsTitle = (conv.annotations?.title ?? '').trim();
+      const summary = (conv.state?.summary ?? '').trim();
+      const title = cleanTitle(annotationsTitle || summary);
+      if (!title) return null;
+      return { title, authoritative: annotationsTitle.length > 0 };
+    } catch {
+      return null;
+    }
   }
 
   /**
    * Triggers a non-blocking lookup of the conversation's sidebar title via Antigravity's
-   * documented ConversationService/GetConversation API. Invokes `onResolved` when a title is found.
+   * documented ConversationService/GetConversation API (either directly or through the
+   * reply-bridge Sidecar). Invokes `onResolved` when a title is found or updated.
    */
-  resolveAsync(conversationId: string, onResolved: (title: string) => void): void {
+  resolveAsync(
+    conversationId: string,
+    onResolved: (title: string, authoritative: boolean) => void,
+  ): void {
     if (!conversationId || conversationId === 'default') return;
-    if (!this.lsAddress || !this.csrfToken) return;
 
     const existing = this.cache.get(conversationId);
-    if (existing && Date.now() - existing.fetchedAt < CACHE_TTL_MS) {
-      return;
+    if (existing) {
+      const ttl = existing.authoritative ? AUTHORITATIVE_TTL_MS : FALLBACK_TTL_MS;
+      if (Date.now() - existing.fetchedAt < ttl) {
+        return;
+      }
     }
     if (this.inflight.has(conversationId)) return;
     this.inflight.add(conversationId);
 
-    const url = `http://${this.lsAddress}/product.v1.ConversationService/GetConversation`;
-    void fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'connect-protocol-version': '1',
-        'x-antigravity-csrf-token': this.csrfToken,
-      },
-      body: JSON.stringify({ conversationId }),
-      signal: AbortSignal.timeout(800),
-    })
-      .then(async (resp) => {
-        if (!resp.ok) return;
-        const data = (await resp.json()) as GetConversationResponse;
-        const conv = data.conversation ?? data;
-        const rawTitle = (conv.annotations?.title || conv.state?.summary || '').trim();
-        if (!rawTitle) return;
-        const cleaned = rawTitle.replace(/\s+/g, ' ').trim();
-        const title = cleaned.length > 48 ? `${cleaned.slice(0, 47)}…` : cleaned;
-        const prev = this.cache.get(conversationId)?.title;
-        this.cache.set(conversationId, { title, fetchedAt: Date.now() });
-        if (title !== prev) {
-          onResolved(title);
+    void (async () => {
+      let resolved = await this.fetchDirect(conversationId);
+      let source = 'direct';
+      if (!resolved) {
+        resolved = await fetchConversationTitleViaBridge(conversationId, this.env);
+        source = 'reply-bridge';
+      }
+      if (!resolved) {
+        if (!this.loggedNoCreds && !this.lsAddress) {
+          this.loggedNoCreds = true;
+          appendLog(
+            'title',
+            'INFO',
+            `Title lookup unavailable for ${conversationId} (directLs=false, bridgeUnavailableOrNoLs)`,
+            this.env,
+          );
         }
-      })
-      .catch(() => {
-        // Ignore transient lookup errors; state machine keeps prompt-based fallback title
-      })
-      .finally(() => {
-        this.inflight.delete(conversationId);
+        return;
+      }
+
+      const title = cleanTitle(resolved.title);
+      if (!title) return;
+      const prev = this.cache.get(conversationId);
+      // Do not downgrade an authoritative title back to a non-authoritative summary
+      if (prev?.authoritative && !resolved.authoritative) {
+        return;
+      }
+      this.cache.set(conversationId, {
+        title,
+        authoritative: resolved.authoritative,
+        fetchedAt: Date.now(),
       });
+      if (!prev || prev.title !== title || prev.authoritative !== resolved.authoritative) {
+        appendLog(
+          'title',
+          'INFO',
+          `Resolved title via ${source} (authoritative=${resolved.authoritative}): ${title}`,
+          this.env,
+        );
+        onResolved(title, resolved.authoritative);
+      }
+    })().finally(() => {
+      this.inflight.delete(conversationId);
+    });
   }
 }

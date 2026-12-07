@@ -117,6 +117,61 @@ test('transcript helpers extract Antigravity PLANNER_RESPONSE dialogue and first
 
     const store = new SessionStateStore();
     store.setConversationTitle('conv-1', 'Login Page Perf Optimization');
+    // PreInvocation must NOT show user input; shows default thinking state instead
+    store.applyHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-1',
+      transcriptPath: file,
+      lastUserInput: '请继续排查性能问题',
+    });
+    assert.equal(store.getDisplayState().detail, '正在思考中…');
+
+    // Tool status is preserved across subsequent PreInvocation turns
+    store.applyHook({
+      hookEventName: 'PostToolUse',
+      conversationId: 'conv-1',
+      toolCall: { name: 'read_file', args: { Path: '/repo/login.ts' } },
+    });
+    assert.equal(store.getDisplayState().detail, '正在查看 login.ts');
+    store.applyHook({
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-1',
+      lastUserInput: '请继续排查性能问题',
+    });
+    assert.equal(store.getDisplayState().detail, '正在查看 login.ts');
+
+    // New user turn with no PLANNER_RESPONSE yet must not read older turn's reply
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          content: '上一轮回复内容',
+        }),
+        JSON.stringify({
+          type: 'USER_INPUT',
+          content: '<USER_REQUEST>新一轮问题</USER_REQUEST>',
+        }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', content: '' }),
+      ].join('\n'),
+    );
+    assert.equal(readLatestTranscriptSummary(file, { currentTurnOnly: true }), null);
+
+    // Restore current turn reply and test Stop
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'USER_INPUT',
+          content: '<USER_REQUEST>\n帮我优化一下登录页性能\n</USER_REQUEST>',
+        }),
+        JSON.stringify({ type: 'GENERIC', content: 'tool stdout noise' }),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          content: '已完成 **登录页** 优化，详见 [login.ts](file:///login.ts)。',
+        }),
+      ].join('\n'),
+    );
     store.applyHook({
       hookEventName: 'Stop',
       conversationId: 'conv-1',

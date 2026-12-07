@@ -337,9 +337,9 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
         const convId = payload.conversationId?.trim();
         if (convId && convId !== 'default') {
           const cached = titleResolver.getCached(convId);
-          if (cached) store.setConversationTitle(convId, cached);
-          titleResolver.resolveAsync(convId, (title) => {
-            if (store.setConversationTitle(convId, title)) {
+          if (cached) store.setConversationTitle(convId, cached.title, cached.authoritative);
+          titleResolver.resolveAsync(convId, (title, authoritative) => {
+            if (store.setConversationTitle(convId, title, authoritative)) {
               broadcastSnapshot();
             }
           });

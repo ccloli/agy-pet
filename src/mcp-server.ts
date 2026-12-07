@@ -29,6 +29,7 @@ interface DaemonConnection {
 async function ensureDaemonConnection(
   pluginRoot: string,
   dataDir: string,
+  onShutdownRequest: () => void,
 ): Promise<DaemonConnection> {
   const existing = await probeRunningDaemon();
   if (existing) {
@@ -41,7 +42,7 @@ async function ensureDaemonConnection(
   }
 
   let uiChild: ChildProcess | null = null;
-  const daemon = await startDaemonServer({ pluginRoot, dataDir });
+  const daemon = await startDaemonServer({ pluginRoot, dataDir, onShutdownRequest });
   // Launch Electron floating pet in the background so MCP stdio initialize never blocks
   void spawnElectronPet({
     pluginRoot,
@@ -102,7 +103,8 @@ async function main(): Promise<void> {
     : resolve(__dirname, '..');
   const dataDir = parseDataDirArg(process.argv.slice(2));
 
-  const conn = await ensureDaemonConnection(pluginRoot, dataDir);
+  let shutdownHandler: () => void = () => {};
+  const conn = await ensureDaemonConnection(pluginRoot, dataDir, () => shutdownHandler());
 
   const server = new McpServer({
     name: 'agy-pet',
@@ -310,6 +312,9 @@ async function main(): Promise<void> {
       await conn.ownedDaemon.close();
     }
     process.exit(0);
+  };
+  shutdownHandler = () => {
+    void cleanup();
   };
   process.once('SIGINT', () => void cleanup());
   process.once('SIGTERM', () => void cleanup());

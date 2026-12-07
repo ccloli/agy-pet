@@ -168,7 +168,7 @@ test('built dist bundles integrate end-to-end: MCP server + hook reporter + repl
     assert.equal(replyJson.ok, true, replyJson.error);
 
     const forwardedArgs = JSON.parse(readFileSync(logFile, 'utf8')) as string[];
-    assert.deepEqual(forwardedArgs, ['send-message', 'conv-e2e-42', '继续执行下一步']);
+    assert.deepEqual(forwardedArgs, ['send-message', '--as-user', 'conv-e2e-42', '继续执行下一步']);
   } finally {
     await client.close().catch(() => {});
     bridgeProc.kill();
