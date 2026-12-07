@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -21,6 +22,7 @@ interface DaemonConnection {
   baseUrl: string;
   token: string;
   ownedDaemon: DaemonHandle | null;
+  getOwnedUi(): ChildProcess | null;
 }
 
 async function ensureDaemonConnection(
@@ -33,9 +35,11 @@ async function ensureDaemonConnection(
       baseUrl: `http://127.0.0.1:${existing.port}`,
       token: existing.token,
       ownedDaemon: null,
+      getOwnedUi: () => null,
     };
   }
 
+  let uiChild: ChildProcess | null = null;
   const daemon = await startDaemonServer({ pluginRoot, dataDir });
   // Launch Electron floating pet in the background so MCP stdio initialize never blocks
   void spawnElectronPet({
@@ -45,14 +49,19 @@ async function ensureDaemonConnection(
     dataDir,
     detached: false,
     onLog: (msg) => console.error(`[agy-pet] ${msg}`),
-  }).catch((err) => {
-    console.error('[agy-pet] electron launch error:', err);
-  });
+  })
+    .then((child) => {
+      uiChild = child;
+    })
+    .catch((err) => {
+      console.error('[agy-pet] electron launch error:', err);
+    });
 
   return {
     baseUrl: daemon.baseUrl,
     token: daemon.token,
     ownedDaemon: daemon,
+    getOwnedUi: () => uiChild,
   };
 }
 
@@ -284,7 +293,14 @@ async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
+  let cleaningUp = false;
   const cleanup = async (): Promise<void> => {
+    if (cleaningUp) return;
+    cleaningUp = true;
+    const ui = conn.getOwnedUi();
+    if (ui && !ui.killed) {
+      ui.kill();
+    }
     if (conn.ownedDaemon) {
       await conn.ownedDaemon.close();
     }
@@ -292,6 +308,8 @@ async function main(): Promise<void> {
   };
   process.once('SIGINT', () => void cleanup());
   process.once('SIGTERM', () => void cleanup());
+  process.stdin.once('end', () => void cleanup());
+  process.stdin.once('close', () => void cleanup());
 }
 
 void main().catch((err) => {

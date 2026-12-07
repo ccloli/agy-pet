@@ -11,12 +11,21 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DaemonSnapshot } from '../core/types.ts';
 
 const DAEMON_URL = process.env.AGY_PET_DAEMON_URL?.trim() || '';
 const DAEMON_TOKEN = process.env.AGY_PET_DAEMON_TOKEN?.trim() || '';
 const PLUGIN_ROOT = process.env.AGY_PET_PLUGIN_ROOT?.trim() || resolve(__dirname, '..', '..');
+const DATA_DIR =
+  process.env.AGY_PET_DATA_DIR?.trim() || join(homedir(), '.agy-pet', 'data');
+
+// Isolate Chromium userData & single-instance lock from generic `%APPDATA%\Electron`
+app.setName('agy-pet');
+const userDataDir = join(DATA_DIR, 'electron-user-data');
+mkdirSync(userDataDir, { recursive: true });
+app.setPath('userData', userDataDir);
 
 const BASE_WIN_W = 300;
 const BASE_WIN_H = 380;
@@ -392,10 +401,14 @@ function openManagerWindow(): void {
 }
 
 function createTrayIcon(): void {
+  const pngPath = join(PLUGIN_ROOT, 'assets', 'tray-icon.png');
   const svgPath = join(PLUGIN_ROOT, 'assets', 'logo.svg');
-  let icon = existsSync(svgPath) ? nativeImage.createFromPath(svgPath) : nativeImage.createEmpty();
+  const iconPath = existsSync(pngPath) ? pngPath : svgPath;
+  let icon = existsSync(iconPath)
+    ? nativeImage.createFromPath(iconPath)
+    : nativeImage.createEmpty();
   if (!icon.isEmpty()) {
-    icon = icon.resize({ width: 20, height: 20 });
+    icon = icon.resize({ width: 16, height: 16 });
   }
   tray = new Tray(icon);
   tray.setToolTip('Agy Pet');

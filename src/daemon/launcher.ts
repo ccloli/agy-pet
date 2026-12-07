@@ -71,6 +71,11 @@ export async function spawnElectronPet(
 
   if (options.detached) {
     child.unref();
+  } else {
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const text = String(chunk).trim();
+      if (text) options.onLog?.(`[electron] ${text}`);
+    });
   }
   return child;
 }
