@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,6 @@ for (const file of RUNTIME_FILES) {
 }
 for (const dir of RUNTIME_DIRS) {
   const dstDir = join(PLUGIN_DST, dir);
-  rmSync(dstDir, { recursive: true, force: true });
   cpSync(join(ROOT, dir), dstDir, { recursive: true, force: true });
 }
 
