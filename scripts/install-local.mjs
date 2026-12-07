@@ -27,7 +27,12 @@ for (const dir of RUNTIME_DIRS) {
 }
 
 if (existsSync(ELECTRON_SRC)) {
-  const exe = process.platform === 'win32' ? 'electron.exe' : 'electron';
+  const exe =
+    process.platform === 'win32'
+      ? 'electron.exe'
+      : process.platform === 'darwin'
+        ? join('Electron.app', 'Contents', 'MacOS', 'Electron')
+        : 'electron';
   const srcVer = existsSync(join(ELECTRON_SRC, 'version'))
     ? readFileSync(join(ELECTRON_SRC, 'version'), 'utf8').trim()
     : '';

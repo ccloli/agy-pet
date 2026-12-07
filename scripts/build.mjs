@@ -41,7 +41,7 @@ await build({
   entryPoints: [resolve(ROOT, 'src/mcp-server.ts')],
   outfile: resolve(DIST, 'mcp-server.mjs'),
   format: 'esm',
-  external: ['electron', '@electron/get', 'extract-zip'],
+  external: ['electron'],
   banner: {
     js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
   },
@@ -53,7 +53,7 @@ await build({
   entryPoints: [resolve(ROOT, 'src/daemon-cli.ts')],
   outfile: resolve(DIST, 'daemon-cli.mjs'),
   format: 'esm',
-  external: ['electron', '@electron/get', 'extract-zip'],
+  external: ['electron'],
   banner: {
     js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
   },

@@ -43,6 +43,11 @@ const DATA_DIR = process.env.AGY_PET_DATA_DIR?.trim() || join(homedir(), '.agy-p
 
 // Isolate Chromium userData & single-instance lock from generic `%APPDATA%\Electron`
 app.setName('agy-pet');
+if (process.platform === 'darwin') {
+  // Keep floating pet as a lightweight menu-bar accessory on macOS (no generic Electron Dock icon,
+  // and allows floating cleanly above full-screen Spaces).
+  app.dock?.hide();
+}
 const userDataDir = join(DATA_DIR, 'electron-user-data');
 mkdirSync(userDataDir, { recursive: true });
 app.setPath('userData', userDataDir);
@@ -827,6 +832,9 @@ function loadAppIcon(size?: number): NativeImage {
 function openManagerWindow(): void {
   if (managerWin && !managerWin.isDestroyed()) {
     if (managerWin.isMinimized()) managerWin.restore();
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true });
+    }
     managerWin.show();
     managerWin.focus();
     return;
@@ -857,6 +865,9 @@ function openManagerWindow(): void {
 
   managerWin.once('ready-to-show', () => {
     if (managerWin && !managerWin.isDestroyed()) {
+      if (process.platform === 'darwin') {
+        app.focus({ steal: true });
+      }
       managerWin.show();
       managerWin.focus();
     }

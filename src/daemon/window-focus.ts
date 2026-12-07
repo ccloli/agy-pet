@@ -197,7 +197,11 @@ export async function focusAntigravityWindow(): Promise<FocusHostResult> {
     }
 
     if (process.platform === 'darwin') {
-      await execFileAsync('open', ['-a', 'Antigravity'], { timeout: 5_000 });
+      try {
+        await execFileAsync('open', ['-a', 'Antigravity'], { timeout: 5_000 });
+      } catch {
+        await execFileAsync('open', ['-a', 'Google Antigravity'], { timeout: 5_000 });
+      }
       return { ok: true, message: '已切换回 Antigravity 窗口' };
     }
 

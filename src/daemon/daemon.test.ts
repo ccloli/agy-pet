@@ -5,6 +5,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startDaemonServer } from './server.ts';
+import {
+  buildElectronDownloadUrls,
+  electronRelPath,
+  electronZipFileName,
+} from './electron-runtime.ts';
 
 function makeMinimalPng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(33);
@@ -130,4 +135,33 @@ test('daemon enforces token auth, processes hooks, serves ranged assets, and upd
     await daemon.close();
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test('electron-runtime builds cross-platform binary paths and mirror download URLs', () => {
+  assert.equal(electronRelPath('win32'), 'electron.exe');
+  assert.equal(electronRelPath('darwin'), join('Electron.app', 'Contents', 'MacOS', 'Electron'));
+  assert.equal(electronRelPath('linux'), 'electron');
+
+  assert.equal(
+    electronZipFileName('v43.9.1', 'darwin', 'arm64'),
+    'electron-v43.9.1-darwin-arm64.zip',
+  );
+
+  const defaultUrls = buildElectronDownloadUrls('43.9.1', {}, 'darwin', 'arm64');
+  assert.deepEqual(defaultUrls, [
+    'https://npmmirror.com/mirrors/electron/v43.9.1/electron-v43.9.1-darwin-arm64.zip',
+    'https://github.com/electron/electron/releases/download/v43.9.1/electron-v43.9.1-darwin-arm64.zip',
+  ]);
+
+  const customUrls = buildElectronDownloadUrls(
+    '43.9.1',
+    { AGY_PET_ELECTRON_MIRROR: 'https://mirror.example.com/electron/' },
+    'darwin',
+    'x64',
+  );
+  assert.equal(
+    customUrls[0],
+    'https://mirror.example.com/electron/v43.9.1/electron-v43.9.1-darwin-x64.zip',
+  );
+  assert.equal(customUrls.length, 3);
 });
