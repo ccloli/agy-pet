@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { appendLog } from '../core/logger.ts';
 import type { DaemonSnapshot } from '../core/types.ts';
+import { focusAntigravityWindow } from '../daemon/window-focus.ts';
 
 const DAEMON_URL = process.env.AGY_PET_DAEMON_URL?.trim() || '';
 const DAEMON_TOKEN = process.env.AGY_PET_DAEMON_TOKEN?.trim() || '';
@@ -39,6 +40,19 @@ let sseAbort: AbortController | null = null;
 let cursorTimer: ReturnType<typeof setInterval> | null = null;
 let isQuitting = false;
 let currentExtraStackHeight = 0;
+let isIgnoringMouse = true;
+let lastDragActivityTs = 0;
+
+function applyIgnoreMouse(ignore: boolean): void {
+  if (!petWin || petWin.isDestroyed()) return;
+  if (isIgnoringMouse === ignore) return;
+  isIgnoringMouse = ignore;
+  if (ignore) {
+    petWin.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    petWin.setIgnoreMouseEvents(false);
+  }
+}
 
 function computeExtraStackHeight(snap: DaemonSnapshot | null): number {
   if (!snap?.config.showBubble) return 0;
@@ -215,7 +229,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
     {
       label: '切回 Antigravity 窗口',
       click: () => {
-        void daemonRequest('/api/focus-host', { method: 'POST' });
+        void focusAntigravityWindow();
       },
     },
     {
@@ -405,6 +419,8 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
 
   petWin.once('ready-to-show', () => {
     if (!petWin || petWin.isDestroyed()) return;
+    isIgnoringMouse = true;
+    petWin.setIgnoreMouseEvents(true, { forward: true });
     if (latestSnapshot?.config.visible !== false) {
       petWin.showInactive();
     }
@@ -487,12 +503,27 @@ function createTrayIcon(): void {
 function startCursorTracking(): void {
   cursorTimer = setInterval(() => {
     if (!petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
+
+    const bounds = petWin.getBounds();
+
+    // Safety net: restore transparent click-through if pointer leaves window bounds quickly
+    if (!isIgnoringMouse && Date.now() - lastDragActivityTs > 250) {
+      const ptCheck = screen.getCursorScreenPoint();
+      const insideBounds =
+        ptCheck.x >= bounds.x &&
+        ptCheck.x <= bounds.x + bounds.width &&
+        ptCheck.y >= bounds.y &&
+        ptCheck.y <= bounds.y + bounds.height;
+      if (!insideBounds) {
+        applyIgnoreMouse(true);
+      }
+    }
+
     const activeId = latestSnapshot?.config.activePetId;
     const activePet = latestSnapshot?.pets.find((p) => p.id === activeId);
     if (activePet?.format !== 'codex-v2') return;
 
     const scale = latestSnapshot?.config.scale ?? 1;
-    const bounds = petWin.getBounds();
     // Pet center sits near the lower half of the compact window
     const petCx = bounds.x + bounds.width / 2;
     const petCy = bounds.y + bounds.height - Math.round(96 * scale);
@@ -544,6 +575,7 @@ function registerIpcHandlers(): void {
   ipcMain.on('agy:pet-move-by', (_event, delta: { dx: number; dy: number }) => {
     if (!petWin || petWin.isDestroyed()) return;
     if (latestSnapshot?.config.lockPosition) return;
+    lastDragActivityTs = Date.now();
     const bounds = petWin.getBounds();
     const nx = Math.round(bounds.x + delta.dx);
     const ny = Math.round(bounds.y + delta.dy);
@@ -552,6 +584,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('agy:pet-commit-position', async () => {
     if (!petWin || petWin.isDestroyed()) return null;
+    lastDragActivityTs = 0;
     const bounds = petWin.getBounds();
     const clamped = clampWindowPosition({ x: bounds.x, y: bounds.y }, bounds.width, bounds.height);
     if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
@@ -570,6 +603,12 @@ function registerIpcHandlers(): void {
     if (!petWin || petWin.isDestroyed()) return;
     Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: petWin });
   });
+
+  ipcMain.on('agy:set-ignore-mouse', (_event, ignore: boolean) => {
+    applyIgnoreMouse(Boolean(ignore));
+  });
+
+  ipcMain.handle('agy:focus-host', async () => focusAntigravityWindow());
 
   ipcMain.on('agy:open-manager', () => {
     openManagerWindow();

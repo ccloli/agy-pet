@@ -7,11 +7,21 @@ const bubbleStackEl = document.getElementById('bubble-stack') as HTMLElement;
 
 const stageEl = document.getElementById('pet-stage') as HTMLElement;
 const canvasEl = document.getElementById('pet-canvas') as HTMLCanvasElement;
-const ctx = canvasEl.getContext('2d')!;
+const ctx = canvasEl.getContext('2d', { willReadFrequently: true })!;
 const videoStackEl = document.getElementById('pet-video-stack') as HTMLElement;
 const videoAEl = document.getElementById('pet-video-a') as HTMLVideoElement;
 const videoBEl = document.getElementById('pet-video-b') as HTMLVideoElement;
 const emptyBadgeEl = document.getElementById('empty-badge') as HTMLElement;
+
+// Tiny offscreen canvas used for pixel-accurate alpha hit-testing on <video> pets
+const videoHitCanvas = document.createElement('canvas');
+videoHitCanvas.width = 7;
+videoHitCanvas.height = 7;
+const videoHitCtx = videoHitCanvas.getContext('2d', { willReadFrequently: true });
+
+let lastIgnoreMouse: boolean | null = null;
+let lastMouseClientX = -1;
+let lastMouseClientY = -1;
 
 let daemonUrl = '';
 let daemonToken = '';
@@ -94,6 +104,133 @@ function assetUrl(petId: string, relPath: string): string {
     .map((seg) => encodeURIComponent(seg))
     .join('/');
   return `${daemonUrl}/assets/pet/${encodedId}/${encodedRel}?token=${encodeURIComponent(daemonToken)}`;
+}
+
+function focusAntigravityHost(): void {
+  void window.agyPetBridge.focusHost().catch(() => {
+    void postApi('/api/focus-host');
+  });
+}
+
+function pointInRect(x: number, y: number, rect: DOMRect, pad = 0): boolean {
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    x >= rect.left - pad &&
+    x <= rect.right + pad &&
+    y >= rect.top - pad &&
+    y <= rect.bottom + pad
+  );
+}
+
+function isCanvasOpaqueAt(clientX: number, clientY: number): boolean {
+  if (canvasEl.hidden || canvasEl.width === 0 || canvasEl.height === 0) return false;
+  const rect = canvasEl.getBoundingClientRect();
+  if (!pointInRect(clientX, clientY, rect)) return false;
+
+  const px = Math.floor(((clientX - rect.left) / rect.width) * canvasEl.width);
+  const py = Math.floor(((clientY - rect.top) / rect.height) * canvasEl.height);
+  const radius = 3;
+  const sx = Math.max(0, px - radius);
+  const sy = Math.max(0, py - radius);
+  const sw = Math.min(canvasEl.width - sx, radius * 2 + 1);
+  const sh = Math.min(canvasEl.height - sy, radius * 2 + 1);
+  if (sw <= 0 || sh <= 0) return false;
+
+  try {
+    const data = ctx.getImageData(sx, sy, sw, sh).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if ((data[i] ?? 0) > 20) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isVideoOpaqueAt(clientX: number, clientY: number): boolean {
+  if (videoStackEl.hidden) return false;
+  const rect = videoStackEl.getBoundingClientRect();
+  if (!pointInRect(clientX, clientY, rect)) return false;
+
+  const video = activeVideoSlot === 0 ? videoAEl : videoBEl;
+  if (!videoHitCtx || video.videoWidth === 0 || video.videoHeight === 0 || video.readyState < 2) {
+    return true;
+  }
+
+  // Compute object-fit: contain box inside videoStackEl
+  const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+  const drawnW = video.videoWidth * scale;
+  const drawnH = video.videoHeight * scale;
+  const offsetX = rect.left + (rect.width - drawnW) / 2;
+  const offsetY = rect.top + (rect.height - drawnH) / 2;
+  if (
+    clientX < offsetX ||
+    clientX > offsetX + drawnW ||
+    clientY < offsetY ||
+    clientY > offsetY + drawnH
+  ) {
+    return false;
+  }
+
+  const vx = Math.floor(((clientX - offsetX) / drawnW) * video.videoWidth);
+  const vy = Math.floor(((clientY - offsetY) / drawnH) * video.videoHeight);
+  const radius = 3;
+  const sx = Math.max(0, vx - radius);
+  const sy = Math.max(0, vy - radius);
+  const sw = Math.min(video.videoWidth - sx, radius * 2 + 1);
+  const sh = Math.min(video.videoHeight - sy, radius * 2 + 1);
+  if (sw <= 0 || sh <= 0) return false;
+
+  try {
+    videoHitCtx.clearRect(0, 0, videoHitCanvas.width, videoHitCanvas.height);
+    videoHitCtx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+    const data = videoHitCtx.getImageData(0, 0, sw, sh).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if ((data[i] ?? 0) > 20) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isPointInteractive(clientX: number, clientY: number): boolean {
+  if (isPointerDown) return true;
+  if (!bubbleStackEl.hidden) {
+    for (const refs of bubbleCards.values()) {
+      if (pointInRect(clientX, clientY, refs.detailsEl.getBoundingClientRect(), 2)) {
+        return true;
+      }
+    }
+  }
+  if (
+    !emptyBadgeEl.hidden &&
+    pointInRect(clientX, clientY, emptyBadgeEl.getBoundingClientRect(), 2)
+  ) {
+    return true;
+  }
+  if (isCanvasOpaqueAt(clientX, clientY)) return true;
+  if (isVideoOpaqueAt(clientX, clientY)) return true;
+  return false;
+}
+
+function setMouseIgnore(ignore: boolean): void {
+  if (lastIgnoreMouse === ignore) return;
+  lastIgnoreMouse = ignore;
+  window.agyPetBridge.setIgnoreMouseEvents(ignore);
+}
+
+function refreshMousePassThrough(): void {
+  if (isPointerDown) {
+    setMouseIgnore(false);
+    return;
+  }
+  if (lastMouseClientX < 0 || lastMouseClientY < 0) {
+    setMouseIgnore(true);
+    return;
+  }
+  setMouseIgnore(!isPointInteractive(lastMouseClientX, lastMouseClientY));
 }
 
 async function postApi(path: string, body?: unknown): Promise<Record<string, unknown>> {
@@ -472,7 +609,7 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
     if (e.target === closeBtn || closeBtn.contains(e.target as Node)) return;
     if (detailsEl.open) {
       e.preventDefault();
-      void postApi('/api/focus-host');
+      focusAntigravityHost();
     } else {
       userPinnedConvId = convId;
       if (replyOpenConvId && replyOpenConvId !== convId) {
@@ -492,7 +629,7 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   });
 
   detailEl.addEventListener('click', () => {
-    void postApi('/api/focus-host');
+    focusAntigravityHost();
   });
 
   closeBtn.addEventListener('click', (e) => {
@@ -514,6 +651,7 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
       }
     }
     void postApi('/api/dismiss', { conversationId: convId });
+    refreshMousePassThrough();
   });
 
   replyTriggerBtn.addEventListener('click', (e) => {
@@ -628,6 +766,7 @@ function syncBubble(snap: DaemonSnapshot): void {
     bubbleCards.clear();
     bubbleStackEl.replaceChildren();
     bubbleStackEl.hidden = true;
+    refreshMousePassThrough();
     return;
   }
 
@@ -674,6 +813,7 @@ function syncBubble(snap: DaemonSnapshot): void {
     bubbleStackEl.hidden = false;
   } finally {
     syncingStack = false;
+    refreshMousePassThrough();
   }
 }
 
@@ -774,6 +914,7 @@ const finishDrag = (): void => {
   if (didDrag) {
     void window.agyPetBridge.commitPetPosition();
   }
+  refreshMousePassThrough();
 };
 
 stageEl.addEventListener('pointerup', () => {
@@ -802,7 +943,25 @@ stageEl.addEventListener('dblclick', () => {
     window.agyPetBridge.openManager();
     return;
   }
-  void postApi('/api/focus-host');
+  focusAntigravityHost();
+});
+
+window.addEventListener(
+  'mousemove',
+  (e) => {
+    lastMouseClientX = e.clientX;
+    lastMouseClientY = e.clientY;
+    refreshMousePassThrough();
+  },
+  { passive: true },
+);
+
+document.addEventListener('mouseleave', () => {
+  lastMouseClientX = -1;
+  lastMouseClientY = -1;
+  if (!isPointerDown) {
+    setMouseIgnore(true);
+  }
 });
 
 stageEl.addEventListener('contextmenu', (e) => {

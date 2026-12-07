@@ -29,6 +29,12 @@ const bridge = {
   showContextMenu(): void {
     ipcRenderer.send('agy:show-context-menu');
   },
+  setIgnoreMouseEvents(ignore: boolean): void {
+    ipcRenderer.send('agy:set-ignore-mouse', ignore);
+  },
+  focusHost(): Promise<{ ok: boolean; message: string }> {
+    return ipcRenderer.invoke('agy:focus-host') as Promise<{ ok: boolean; message: string }>;
+  },
   openManager(): void {
     ipcRenderer.send('agy:open-manager');
   },

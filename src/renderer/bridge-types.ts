@@ -5,6 +5,8 @@ export interface AgyPetBridge {
   movePetBy(dx: number, dy: number): void;
   commitPetPosition(): Promise<{ x: number; y: number } | null>;
   showContextMenu(): void;
+  setIgnoreMouseEvents(ignore: boolean): void;
+  focusHost(): Promise<{ ok: boolean; message: string }>;
   openManager(): void;
   openPetsFolder(): Promise<boolean>;
   pickImportPath(mode: 'folder' | 'file'): Promise<string | null>;
