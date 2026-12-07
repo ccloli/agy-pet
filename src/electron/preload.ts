@@ -10,6 +10,7 @@ export interface CursorVector {
   angleRad: number;
   distance: number;
   insideWindow: boolean;
+  source: 'virtual' | 'user';
 }
 
 const bridge = {

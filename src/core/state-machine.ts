@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import type { DisplayState, HookPayload, PetState, SessionEntry } from './types.ts';
+import type { DisplayState, HookPayload, LookTarget, PetState, SessionEntry } from './types.ts';
 
 export const STATE_PRIORITY: Record<PetState, number> = {
   waiting: 60,
@@ -26,6 +26,55 @@ const WAITING_TOOLS = new Set(['ask_question', 'ask_user_question']);
 
 const STALE_ACTIVE_MS = 10 * 60 * 1000;
 const WAVE_DURATION_MS = 3_000;
+const VIRTUAL_LOOK_DURATION_MS = 3_500;
+const COMPUTER_USE_TOOL_RE =
+  /(computer|cua|actuator|desktop|mouse|cursor|pointer|click|move|drag|scroll)/i;
+
+function extractCoordPair(val: unknown): { x: number; y: number } | null {
+  if (Array.isArray(val) && val.length >= 2) {
+    const x = val[0];
+    const y = val[1];
+    if (
+      typeof x === 'number' &&
+      typeof y === 'number' &&
+      Number.isFinite(x) &&
+      Number.isFinite(y)
+    ) {
+      return { x: Math.round(x), y: Math.round(y) };
+    }
+  }
+  if (val && typeof val === 'object') {
+    const obj = val as { x?: unknown; y?: unknown };
+    if (
+      typeof obj.x === 'number' &&
+      typeof obj.y === 'number' &&
+      Number.isFinite(obj.x) &&
+      Number.isFinite(obj.y)
+    ) {
+      return { x: Math.round(obj.x), y: Math.round(obj.y) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts a Computer Use / virtual-pointer screen coordinate from tool arguments
+ * so Codex v2 pets can look toward the agent's virtual cursor target when available.
+ */
+export function extractVirtualCursorTarget(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  ts: number,
+): LookTarget | null {
+  if (!args || !COMPUTER_USE_TOOL_RE.test(toolName)) return null;
+  const direct = extractCoordPair(args);
+  if (direct) return { ...direct, until: ts + VIRTUAL_LOOK_DURATION_MS };
+  for (const key of ['coordinate', 'coordinates', 'point', 'position', 'target', 'cursor']) {
+    const pair = extractCoordPair(args[key]);
+    if (pair) return { ...pair, until: ts + VIRTUAL_LOOK_DURATION_MS };
+  }
+  return null;
+}
 
 function truncate(text: string, max = 72): string {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -315,6 +364,7 @@ export class SessionStateStore {
     const workspaceName = extractWorkspaceName(payload);
     const ts = this.now();
     const prev = this.sessions.get(conversationId);
+    const activePrevLook = prev?.lookTarget && ts < prev.lookTarget.until ? prev.lookTarget : null;
 
     switch (event) {
       case 'SessionStart': {
@@ -329,6 +379,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: ts + WAVE_DURATION_MS,
           waveUntil: ts + WAVE_DURATION_MS,
+          lookTarget: null,
         });
         this.version += 1;
         return true;
@@ -351,6 +402,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: null,
           waveUntil: null,
+          lookTarget: activePrevLook,
         });
         this.version += 1;
         return true;
@@ -359,6 +411,7 @@ export class SessionStateStore {
       case 'PreToolUse': {
         const toolName = payload.toolCall?.name ?? '';
         const info = describeToolAction(toolName, payload.toolCall?.args);
+        const toolLook = extractVirtualCursorTarget(toolName, payload.toolCall?.args, ts);
         this.sessions.set(conversationId, {
           conversationId,
           state: info.state,
@@ -370,6 +423,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: null,
           waveUntil: null,
+          lookTarget: toolLook ?? activePrevLook,
         });
         this.version += 1;
         return true;
@@ -377,6 +431,8 @@ export class SessionStateStore {
 
       case 'PostToolUse': {
         const err = typeof payload.error === 'string' ? payload.error.trim() : '';
+        const toolName = payload.toolCall?.name ?? '';
+        const toolLook = extractVirtualCursorTarget(toolName, payload.toolCall?.args, ts);
         if (err) {
           this.sessions.set(conversationId, {
             conversationId,
@@ -389,9 +445,9 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: ts + Math.max(this.bubbleDurationMs, 15_000),
             waveUntil: null,
+            lookTarget: null,
           });
         } else {
-          const toolName = payload.toolCall?.name ?? '';
           const info = toolName
             ? describeToolAction(toolName, payload.toolCall?.args)
             : {
@@ -411,6 +467,7 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: null,
             waveUntil: null,
+            lookTarget: toolLook ?? activePrevLook,
           });
         }
         this.version += 1;
@@ -436,6 +493,7 @@ export class SessionStateStore {
           updatedAt: ts,
           expiresAt: null,
           waveUntil: null,
+          lookTarget: activePrevLook,
         });
         this.version += 1;
         return true;
@@ -470,6 +528,7 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: ts + Math.max(this.bubbleDurationMs, 15_000),
             waveUntil: null,
+            lookTarget: null,
           });
         } else {
           const latestReply = readLatestTranscriptSummary(payload.transcriptPath, {
@@ -486,6 +545,7 @@ export class SessionStateStore {
             updatedAt: ts,
             expiresAt: ts + this.bubbleDurationMs,
             waveUntil: null,
+            lookTarget: null,
           });
         }
         this.version += 1;
@@ -518,6 +578,7 @@ export class SessionStateStore {
       updatedAt: ts,
       expiresAt: null,
       waveUntil: null,
+      lookTarget: null,
     });
     this.version += 1;
   }
@@ -587,6 +648,7 @@ export class SessionStateStore {
         canReply: false,
         activeSessionCount: 0,
         updatedAt: ts,
+        lookTarget: null,
       };
     }
 
@@ -601,6 +663,7 @@ export class SessionStateStore {
       canReply: best.canReply,
       activeSessionCount: this.sessions.size,
       updatedAt: best.updatedAt,
+      lookTarget: best.lookTarget && ts < best.lookTarget.until ? best.lookTarget : null,
     };
   }
 }

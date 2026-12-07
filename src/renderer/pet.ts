@@ -48,6 +48,11 @@ let activeVideoSlot: 0 | 1 = 0;
 let currentVideoAnim = '';
 let dshOneShotActive = false;
 
+const CODEX_ROW_RUN_RIGHT = 1;
+const CODEX_ROW_RUN_LEFT = 2;
+const DRAG_RUN_HOLD_MS = 220;
+const DRAG_FLIP_THRESHOLD_PX = 4;
+
 const CODEX_ROW_BY_STATE: Record<PetState, number> = {
   idle: 0,
   thinking: 7,
@@ -165,25 +170,30 @@ function renderCodexFrame(ts: number): void {
   const meta = currentPet.codex;
   const state: PetState = snapshot?.display.state ?? 'idle';
   const isWaving = Boolean(snapshot?.display.waving) || ts < clickWaveUntil;
+  const isActivelyDragging = isPointerDown && didDrag && ts - lastDragMoveTs < DRAG_RUN_HOLD_MS;
 
   let row = isWaving ? 3 : CODEX_ROW_BY_STATE[state];
   let lookCol: number | null = null;
 
-  // Codex v2: 16-direction cursor look-tracking when idle and cursor is nearby
-  if (
-    meta.version === 2 &&
-    state === 'idle' &&
-    !isWaving &&
-    lastCursor &&
-    ts - lastCursorTs < 1500 &&
-    lastCursor.distance > 28 &&
-    lastCursor.distance < 480
-  ) {
-    const look = computeCodexLookCell(lastCursor.angleRad);
-    const lookRowFrames = spriteRowFrames[look.row];
-    if (!lookRowFrames || lookRowFrames.includes(look.col)) {
-      row = look.row;
-      lookCol = look.col;
+  if (isActivelyDragging) {
+    // Drag locomotion: play Run Left (row 2) or Run / Run Right (row 1) based on horizontal delta
+    row = dragDirection === 'left' ? CODEX_ROW_RUN_LEFT : CODEX_ROW_RUN_RIGHT;
+  } else if (meta.version === 2 && !isWaving && lastCursor && ts - lastCursorTs < 1500) {
+    const canVirtualLook = lastCursor.source === 'virtual' && lastCursor.distance > 20;
+    const canUserLook =
+      lastCursor.source === 'user' &&
+      (snapshot?.config.cursorLook ?? true) &&
+      state === 'idle' &&
+      lastCursor.distance > 28 &&
+      lastCursor.distance < 480;
+
+    if (canVirtualLook || canUserLook) {
+      const look = computeCodexLookCell(lastCursor.angleRad);
+      const lookRowFrames = spriteRowFrames[look.row];
+      if (!lookRowFrames || lookRowFrames.includes(look.col)) {
+        row = look.row;
+        lookCol = look.col;
+      }
     }
   }
 
@@ -207,7 +217,11 @@ function renderCodexFrame(ts: number): void {
       frameIndex = 0;
       lastFrameTs = ts;
     } else {
-      const fpsInterval = state === 'working' || state === 'done' ? 105 : 135;
+      const fpsInterval = isActivelyDragging
+        ? 85
+        : state === 'working' || state === 'done'
+          ? 105
+          : 135;
       if (ts - lastFrameTs >= fpsInterval) {
         frameIndex = (frameIndex + 1) % cols.length;
         lastFrameTs = ts;
@@ -437,11 +451,17 @@ let lastScreenX = 0;
 let lastScreenY = 0;
 let isPointerDown = false;
 let didDrag = false;
+let dragDirection: 'left' | 'right' | null = null;
+let dragAccumDx = 0;
+let lastDragMoveTs = 0;
 
 stageEl.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   isPointerDown = true;
   didDrag = false;
+  dragDirection = null;
+  dragAccumDx = 0;
+  lastDragMoveTs = 0;
   dragStartX = e.screenX;
   dragStartY = e.screenY;
   lastScreenX = e.screenX;
@@ -461,6 +481,30 @@ stageEl.addEventListener('pointermove', (e) => {
   lastScreenX = e.screenX;
   lastScreenY = e.screenY;
   if (dx !== 0 || dy !== 0) {
+    lastDragMoveTs = performance.now();
+    if (dx > 0) {
+      if (dragDirection === null || dragDirection === 'right') {
+        dragDirection = 'right';
+        dragAccumDx = 0;
+      } else {
+        dragAccumDx += dx;
+        if (dragAccumDx >= DRAG_FLIP_THRESHOLD_PX) {
+          dragDirection = 'right';
+          dragAccumDx = 0;
+        }
+      }
+    } else if (dx < 0) {
+      if (dragDirection === null || dragDirection === 'left') {
+        dragDirection = 'left';
+        dragAccumDx = 0;
+      } else {
+        dragAccumDx += dx;
+        if (dragAccumDx <= -DRAG_FLIP_THRESHOLD_PX) {
+          dragDirection = 'left';
+          dragAccumDx = 0;
+        }
+      }
+    }
     window.agyPetBridge.movePetBy(dx, dy);
   }
 });
@@ -468,6 +512,9 @@ stageEl.addEventListener('pointermove', (e) => {
 const finishDrag = (): void => {
   if (!isPointerDown) return;
   isPointerDown = false;
+  dragDirection = null;
+  dragAccumDx = 0;
+  lastDragMoveTs = 0;
   stageEl.classList.remove('dragging');
   if (didDrag) {
     void window.agyPetBridge.commitPetPosition();

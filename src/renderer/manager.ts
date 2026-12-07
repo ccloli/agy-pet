@@ -28,6 +28,7 @@ const cfgVisibleEl = document.getElementById('cfg-visible') as HTMLInputElement;
 const cfgTopEl = document.getElementById('cfg-top') as HTMLInputElement;
 const cfgLockEl = document.getElementById('cfg-lock') as HTMLInputElement;
 const cfgBubbleEl = document.getElementById('cfg-bubble') as HTMLInputElement;
+const cfgCursorLookEl = document.getElementById('cfg-cursor-look') as HTMLInputElement;
 const cfgDiscoverCodexEl = document.getElementById('cfg-discover-codex') as HTMLInputElement;
 const cfgDiscoverDshEl = document.getElementById('cfg-discover-dsh') as HTMLInputElement;
 const customDshListEl = document.getElementById('custom-dsh-list') as HTMLUListElement;
@@ -232,6 +233,7 @@ function renderSettings(snap: DaemonSnapshot): void {
   cfgTopEl.checked = c.alwaysOnTop;
   cfgLockEl.checked = c.lockPosition;
   cfgBubbleEl.checked = c.showBubble;
+  cfgCursorLookEl.checked = c.cursorLook;
   cfgDiscoverCodexEl.checked = c.discoverCodexDir;
   cfgDiscoverDshEl.checked = c.discoverDshDir;
 
@@ -543,6 +545,10 @@ cfgVisibleEl.addEventListener('change', () => void patchConfig({ visible: cfgVis
 cfgTopEl.addEventListener('change', () => void patchConfig({ alwaysOnTop: cfgTopEl.checked }));
 cfgLockEl.addEventListener('change', () => void patchConfig({ lockPosition: cfgLockEl.checked }));
 cfgBubbleEl.addEventListener('change', () => void patchConfig({ showBubble: cfgBubbleEl.checked }));
+cfgCursorLookEl.addEventListener(
+  'change',
+  () => void patchConfig({ cursorLook: cfgCursorLookEl.checked }),
+);
 cfgDiscoverCodexEl.addEventListener(
   'change',
   () => void patchConfig({ discoverCodexDir: cfgDiscoverCodexEl.checked }),

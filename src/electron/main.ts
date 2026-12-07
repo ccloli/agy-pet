@@ -190,6 +190,17 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
         });
       },
     },
+    {
+      label: '跟随鼠标注视',
+      type: 'checkbox',
+      checked: cfg?.cursorLook ?? true,
+      click: (item) => {
+        void daemonRequest('/api/config', {
+          method: 'PATCH',
+          body: JSON.stringify({ cursorLook: item.checked }),
+        });
+      },
+    },
     { type: 'separator' },
     {
       label: '切回 Antigravity 窗口',
@@ -461,11 +472,30 @@ function startCursorTracking(): void {
     const activePet = latestSnapshot?.pets.find((p) => p.id === activeId);
     if (activePet?.format !== 'codex-v2') return;
 
-    const pt = screen.getCursorScreenPoint();
+    const scale = latestSnapshot?.config.scale ?? 1;
     const bounds = petWin.getBounds();
     // Pet center sits near the lower half of the compact window
     const petCx = bounds.x + bounds.width / 2;
-    const petCy = bounds.y + bounds.height - 96;
+    const petCy = bounds.y + bounds.height - Math.round(96 * scale);
+
+    // Priority 1: Computer Use virtual pointer coordinates (independent of user-cursor toggle)
+    const virtualTarget = latestSnapshot?.display.lookTarget;
+    if (virtualTarget && Date.now() < virtualTarget.until) {
+      const dx = virtualTarget.x - petCx;
+      const dy = virtualTarget.y - petCy;
+      petWin.webContents.send('agy:cursor-update', {
+        angleRad: Math.atan2(dy, dx),
+        distance: Math.hypot(dx, dy),
+        insideWindow: false,
+        source: 'virtual',
+      });
+      return;
+    }
+
+    // Priority 2: Optional user mouse look-tracking (enabled by default, configurable)
+    if (latestSnapshot?.config.cursorLook === false) return;
+
+    const pt = screen.getCursorScreenPoint();
     const dx = pt.x - petCx;
     const dy = pt.y - petCy;
     const distance = Math.hypot(dx, dy);
@@ -476,7 +506,12 @@ function startCursorTracking(): void {
       pt.y >= bounds.y &&
       pt.y <= bounds.y + bounds.height;
 
-    petWin.webContents.send('agy:cursor-update', { angleRad, distance, insideWindow });
+    petWin.webContents.send('agy:cursor-update', {
+      angleRad,
+      distance,
+      insideWindow,
+      source: 'user',
+    });
   }, 70);
 }
 

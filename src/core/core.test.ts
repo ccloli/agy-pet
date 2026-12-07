@@ -15,6 +15,7 @@ import {
   saveConfig,
 } from './config.ts';
 import {
+  extractVirtualCursorTarget,
   readFirstUserPromptTitle,
   readLatestTranscriptSummary,
   SessionStateStore,
@@ -80,11 +81,18 @@ test('config loads defaults and persists clamped updates', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-pet-cfg-'));
   try {
     assert.deepEqual(loadConfig(dir), DEFAULT_CONFIG);
-    const updated = saveConfig(dir, { scale: 99, opacity: 0.1, position: { x: 100.4, y: 200.6 } });
+    const updated = saveConfig(dir, {
+      scale: 99,
+      opacity: 0.1,
+      cursorLook: false,
+      position: { x: 100.4, y: 200.6 },
+    });
     assert.equal(updated.scale, 2);
     assert.equal(updated.opacity, 0.3);
+    assert.equal(updated.cursorLook, false);
     assert.deepEqual(updated.position, { x: 100, y: 201 });
     assert.equal(loadConfig(dir).scale, 2);
+    assert.equal(loadConfig(dir).cursorLook, false);
 
     // Legacy raw.githubusercontent.com default URL auto-migrates to jsDelivr
     const migrated = sanitizeConfig({ galleryIndexUrl: LEGACY_GALLERY_INDEX_URL });
@@ -228,6 +236,19 @@ test('SessionStateStore prioritizes waiting > error > done > working > review > 
   clock += 11_000;
   assert.equal(store.getDisplayState().state, 'thinking');
   assert.equal(store.getDisplayState().conversationId, 'c1');
+
+  // Computer Use tool coordinates populate lookTarget and expire automatically
+  assert.equal(extractVirtualCursorTarget('read_file', { x: 10, y: 20 }, clock), null);
+  store.applyHook({
+    hookEventName: 'PostToolUse',
+    conversationId: 'c1',
+    toolCall: { name: 'computer_use_click', args: { coordinate: [640, 360] } },
+  });
+  const withLook = store.getDisplayState();
+  assert.equal(withLook.lookTarget?.x, 640);
+  assert.equal(withLook.lookTarget?.y, 360);
+  clock += 4_000;
+  assert.equal(store.getDisplayState().lookTarget, null);
 });
 
 test('pet-registry discovers Codex v2 + dsh-pet packs, imports zip/spritesheet, and enforces read-only boundaries', () => {

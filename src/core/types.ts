@@ -64,6 +64,7 @@ export interface AppConfig {
   lockPosition: boolean;
   visible: boolean;
   showBubble: boolean;
+  cursorLook: boolean;
   bubbleDurationMs: number;
   position: WindowPosition | null;
   discoverCodexDir: boolean;
@@ -95,6 +96,12 @@ export interface HookPayload {
   invocationNum?: number;
 }
 
+export interface LookTarget {
+  x: number;
+  y: number;
+  until: number;
+}
+
 export interface SessionEntry {
   conversationId: string;
   state: PetState;
@@ -106,6 +113,7 @@ export interface SessionEntry {
   updatedAt: number;
   expiresAt: number | null;
   waveUntil: number | null;
+  lookTarget: LookTarget | null;
 }
 
 export interface DisplayState {
@@ -119,6 +127,7 @@ export interface DisplayState {
   canReply: boolean;
   activeSessionCount: number;
   updatedAt: number;
+  lookTarget: LookTarget | null;
 }
 
 export interface DaemonSnapshot {

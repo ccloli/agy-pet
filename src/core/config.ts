@@ -18,6 +18,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   lockPosition: false,
   visible: true,
   showBubble: true,
+  cursorLook: true,
   bubbleDurationMs: 12_000,
   position: null,
   discoverCodexDir: true,
@@ -77,6 +78,7 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
     lockPosition: typeof input.lockPosition === 'boolean' ? input.lockPosition : base.lockPosition,
     visible: typeof input.visible === 'boolean' ? input.visible : base.visible,
     showBubble: typeof input.showBubble === 'boolean' ? input.showBubble : base.showBubble,
+    cursorLook: typeof input.cursorLook === 'boolean' ? input.cursorLook : base.cursorLook,
     bubbleDurationMs,
     position:
       input.position === null
