@@ -425,8 +425,8 @@ body {
 
 .pet-video-stack {
   position: relative;
-  width: calc(200px * var(--pet-scale));
-  height: calc(180px * var(--pet-scale));
+  width: calc(290px * var(--pet-scale));
+  height: calc(176px * var(--pet-scale));
 }
 
 .pet-video {

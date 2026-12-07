@@ -126,6 +126,7 @@ interface RawDshConfig {
   animations?: {
     idle?: unknown;
     clicks?: unknown;
+    drag?: unknown;
     events?: {
       workStatus?: unknown;
     };
@@ -149,19 +150,21 @@ function parseDshWorkStatus(raw: unknown): Array<string[]> {
   return slots;
 }
 
-function hasAnimationVideo(dirs: string[]): boolean {
+function collectAvailableVideoStems(dirs: string[]): Set<string> {
+  const stems = new Set<string>();
   for (const dir of dirs) {
     if (!existsSync(dir)) continue;
     try {
-      const entries = readdirSync(dir);
-      if (entries.some((f) => /\.(webm|mov)$/i.test(f))) {
-        return true;
+      for (const f of readdirSync(dir)) {
+        if (/\.(webm|mov)$/i.test(f)) {
+          stems.add(f.replace(/\.(webm|mov)$/i, ''));
+        }
       }
     } catch {
       // ignore unreadable dir
     }
   }
-  return false;
+  return stems;
 }
 
 function buildDshRecord(params: {
@@ -176,7 +179,10 @@ function buildDshRecord(params: {
   const existingAnimDirs = params.animationDirs
     .map((d) => resolve(d))
     .filter((d) => existsSync(d) && statSync(d).isDirectory());
-  if (existingAnimDirs.length === 0 || !hasAnimationVideo(existingAnimDirs)) return null;
+  if (existingAnimDirs.length === 0) return null;
+
+  const availableStems = collectAvailableVideoStems(existingAnimDirs);
+  if (availableStems.size === 0) return null;
 
   let rawCfg: RawDshConfig;
   try {
@@ -185,22 +191,18 @@ function buildDshRecord(params: {
     return null;
   }
 
-  const idle = asStringArray(rawCfg.animations?.idle);
-  const clicks = asStringArray(rawCfg.animations?.clicks);
-  const workStatus = parseDshWorkStatus(rawCfg.animations?.events?.workStatus);
+  const filterExisting = (names: string[]): string[] => names.filter((n) => availableStems.has(n));
 
-  // Fallback: if config has no explicit idle names, grab first .webm filenames
+  const idle = filterExisting(asStringArray(rawCfg.animations?.idle));
+  const clicks = filterExisting(asStringArray(rawCfg.animations?.clicks));
+  const drag = filterExisting(asStringArray(rawCfg.animations?.drag));
+  const workStatus = parseDshWorkStatus(rawCfg.animations?.events?.workStatus).map(filterExisting);
+
+  // Fallback: if config has no matching idle files on disk, use the first available video
   const resolvedIdle = [...idle];
   if (resolvedIdle.length === 0) {
-    for (const dir of existingAnimDirs) {
-      const first = readdirSync(dir)
-        .filter((f) => /\.(webm|mov)$/i.test(f))
-        .map((f) => f.replace(/\.(webm|mov)$/i, ''));
-      if (first.length > 0) {
-        resolvedIdle.push(first[0]!);
-        break;
-      }
-    }
+    const firstStem = availableStems.values().next().value;
+    if (firstStem) resolvedIdle.push(firstStem);
   }
   if (resolvedIdle.length === 0) return null;
 
@@ -217,6 +219,7 @@ function buildDshRecord(params: {
     animationDirs: existingAnimDirs,
     idle: resolvedIdle,
     clicks,
+    drag,
     workStatus,
     avatarFile: params.avatarFile,
   };
@@ -248,20 +251,26 @@ export function discoverDshPetsInDir(dirPath: string, source: PetSource): PetRec
   const results: PetRecord[] = [];
   const baseName = basename(absDir);
 
-  // Shape A: dsh-pet package root (assets/config.jsonc + assets/webm)
-  const pkgConfig = join(absDir, 'assets', 'config.jsonc');
-  if (existsSync(pkgConfig)) {
-    const logoCandidate = join(absDir, 'assets', 'logo.png');
+  // Shape A: dsh-pet package root (assets/config.jsonc or nested dsh-pet/assets/config.jsonc)
+  for (const relAssets of ['assets', join('dsh-pet', 'assets')]) {
+    const pkgConfig = join(absDir, relAssets, 'config.jsonc');
+    if (!existsSync(pkgConfig)) continue;
+    const avatarRel = ['logo.png', 'avatar.webp', 'avatar.png', 'main-character.png']
+      .map((f) => join(relAssets, f))
+      .find((rel) => existsSync(join(absDir, rel)));
     const rec = buildDshRecord({
       configPath: pkgConfig,
       rootDir: absDir,
-      animationDirs: [join(absDir, 'assets', 'webm'), join(absDir, 'assets', 'mov')],
+      animationDirs: [join(absDir, relAssets, 'webm'), join(absDir, relAssets, 'mov')],
       slug: baseName,
       fallbackName: baseName === 'dsh-pet' ? 'DSH Pet' : baseName,
       source,
-      avatarFile: existsSync(logoCandidate) ? 'assets/logo.png' : undefined,
+      avatarFile: avatarRel ? avatarRel.replace(/\\/g, '/') : undefined,
     });
-    if (rec) results.push(rec);
+    if (rec) {
+      results.push(rec);
+      break;
+    }
   }
 
   // Shape B: $DSH_HOME/dsh-pet user root (main-config.jsonc + pet/*-config.json)

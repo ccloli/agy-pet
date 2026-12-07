@@ -64,7 +64,10 @@ let lastCursorTs = 0;
 // dsh-pet double-buffered video state
 let activeVideoSlot: 0 | 1 = 0;
 let currentVideoAnim = '';
+let currentDshState: PetState | null = null;
 let dshOneShotActive = false;
+let dshDragActive = false;
+let videoPlayToken = 0;
 
 const CODEX_ROW_RUN_RIGHT = 1;
 const CODEX_ROW_RUN_LEFT = 2;
@@ -416,6 +419,7 @@ function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
   if (!animName) return;
   if (animName === currentVideoAnim && !once) return;
 
+  const token = ++videoPlayToken;
   currentVideoAnim = animName;
   dshOneShotActive = once;
   const nextSlot: 0 | 1 = activeVideoSlot === 0 ? 1 : 0;
@@ -430,22 +434,37 @@ function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
 
   nextEl.onended = once
     ? () => {
+        if (token !== videoPlayToken) return;
         dshOneShotActive = false;
         currentVideoAnim = '';
-        if (currentPet?.dsh) {
-          const next = pickDshAnimForState(currentPet, snapshot?.display.state ?? 'idle');
+        currentDshState = null;
+        if (currentPet?.dsh && !dshDragActive) {
+          const nextState = snapshot?.display.state ?? 'idle';
+          const next = pickDshAnimForState(currentPet, nextState);
+          currentDshState = nextState;
           if (next) playDshVideo(currentPet, next, false);
         }
       }
     : null;
 
+  nextEl.onerror = () => {
+    if (token !== videoPlayToken) return;
+    dshOneShotActive = false;
+    const fallbackIdle = pet.dsh?.idle[0];
+    if (fallbackIdle && fallbackIdle !== animName) {
+      currentVideoAnim = '';
+      playDshVideo(pet, fallbackIdle, false);
+    }
+  };
+
   const onReady = (): void => {
-    nextEl.removeEventListener('loadeddata', onReady);
+    if (token !== videoPlayToken) return;
     nextEl.classList.add('is-front');
     oldEl.classList.remove('is-front');
     oldEl.pause();
     activeVideoSlot = nextSlot;
     void nextEl.play().catch(() => {});
+    refreshMousePassThrough();
   };
 
   nextEl.addEventListener('loadeddata', onReady, { once: true });
@@ -474,6 +493,9 @@ function syncPetAsset(snap: DaemonSnapshot): void {
     videoStackEl.hidden = true;
     videoAEl.pause();
     videoBEl.pause();
+    currentDshState = null;
+    dshDragActive = false;
+    dshOneShotActive = false;
     canvasEl.hidden = false;
 
     const key = `${nextPet.id}:${nextPet.codex.spritesheetFile}`;
@@ -505,12 +527,17 @@ function syncPetAsset(snap: DaemonSnapshot): void {
     videoStackEl.hidden = false;
     if (petChanged) {
       currentVideoAnim = '';
+      currentDshState = null;
       dshOneShotActive = false;
+      dshDragActive = false;
     }
-    if (!dshOneShotActive) {
-      const targetAnim = pickDshAnimForState(nextPet, snap.display.state);
+    const nextState = snap.display.state;
+    const stateChanged = petChanged || nextState !== currentDshState || !currentVideoAnim;
+    if (!dshDragActive && !dshOneShotActive && stateChanged) {
+      currentDshState = nextState;
+      const targetAnim = pickDshAnimForState(nextPet, nextState);
       if (targetAnim) {
-        const isTerminal = snap.display.state === 'done' || snap.display.state === 'error';
+        const isTerminal = nextState === 'done' || nextState === 'error';
         playDshVideo(nextPet, targetAnim, isTerminal);
       }
     }
@@ -896,6 +923,12 @@ stageEl.addEventListener('pointermove', (e) => {
   if (!didDrag && totalDist < 5) return;
   didDrag = true;
   stageEl.classList.add('dragging');
+  if (currentPet?.dsh && !dshDragActive && currentPet.dsh.drag.length > 0) {
+    dshDragActive = true;
+    dshOneShotActive = false;
+    const dragClip = pickRandom(currentPet.dsh.drag);
+    if (dragClip) playDshVideo(currentPet, dragClip, false);
+  }
   const dx = e.screenX - lastScreenX;
   const dy = e.screenY - lastScreenY;
   lastScreenX = e.screenX;
@@ -936,6 +969,17 @@ const finishDrag = (): void => {
   dragAccumDx = 0;
   lastDragMoveTs = 0;
   stageEl.classList.remove('dragging');
+  if (dshDragActive) {
+    dshDragActive = false;
+    currentDshState = null;
+    currentVideoAnim = '';
+    if (currentPet?.dsh) {
+      const nextState = snapshot?.display.state ?? 'idle';
+      currentDshState = nextState;
+      const nextClip = pickDshAnimForState(currentPet, nextState);
+      if (nextClip) playDshVideo(currentPet, nextClip, false);
+    }
+  }
   if (didDrag) {
     void window.agyPetBridge.endPetDrag();
   }

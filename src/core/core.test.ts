@@ -304,20 +304,22 @@ test('pet-registry discovers Codex v2 + dsh-pet packs, imports zip/spritesheet, 
     );
     writeFileSync(join(codexPetDir, 'spritesheet.webp'), makeMinimalWebpVP8X(1536, 2288));
 
-    // Create external dsh-pet sub-pack
+    // Create external dsh-pet sub-pack (includes drag animation + missing file that must be filtered)
     const dshSubDir = join(dshHome, 'dsh-pet', 'pet');
     const dshAnimDir = join(dshSubDir, 'whale-animation');
     mkdirSync(dshAnimDir, { recursive: true });
     writeFileSync(join(dshAnimDir, 'idle1.webm'), Buffer.from('fake-webm'));
+    writeFileSync(join(dshAnimDir, 'drag1.webm'), Buffer.from('fake-webm'));
     writeFileSync(join(dshAnimDir, 'work1.webm'), Buffer.from('fake-webm'));
     writeFileSync(
       join(dshSubDir, 'whale-config.json'),
       JSON.stringify({
         pets: [{ id: 'whale1', name: '大肥鱼' }],
         animations: {
-          idle: ['idle1'],
+          idle: ['idle1', 'missing-idle'],
+          drag: ['drag1', 'missing-drag'],
           clicks: ['idle1'],
-          events: { workStatus: ['work1', 'work1', 'work1', 'work1', 'work1', 'work1'] },
+          events: { workStatus: ['work1', 'missing-work', 'work1', 'work1', 'work1', 'work1'] },
         },
       }),
     );
@@ -333,6 +335,9 @@ test('pet-registry discovers Codex v2 + dsh-pet packs, imports zip/spritesheet, 
     const codexPet = pets.find((p) => p.format === 'codex-v2');
     const dshPet = pets.find((p) => p.format === 'dsh-webm');
     assert.ok(codexPet);
+    assert.deepEqual(dshPet?.dsh?.idle, ['idle1']);
+    assert.deepEqual(dshPet?.dsh?.drag, ['drag1']);
+    assert.deepEqual(dshPet?.dsh?.workStatus[1], []);
     assert.ok(dshPet);
     assert.equal(codexPet.codex?.rows, 11);
     assert.equal(dshPet.name, '大肥鱼');

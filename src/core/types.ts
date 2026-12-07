@@ -34,6 +34,7 @@ export interface DshPetMeta {
   animationDirs: string[];
   idle: string[];
   clicks: string[];
+  drag: string[];
   workStatus: Array<string[]>;
   avatarFile?: string;
 }
