@@ -230,14 +230,10 @@ dialog h1,
   color: var(--muted);
 }
 
-/* Segmented tab control */
+/* Clean topbar tab bar */
 .tabs {
   display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-alt) 78%, transparent);
-  border: 1px solid var(--border);
+  gap: 6px;
 }
 
 .tab {
@@ -245,25 +241,27 @@ dialog h1,
   background: transparent;
   color: var(--muted);
   padding: 6px 14px;
-  border-radius: 7px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     color 0.14s ease,
     background-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.14s ease;
 }
 
 .tab:hover {
   color: var(--text);
+  background: var(--surface-alt);
 }
 
 .tab.is-active {
-  color: var(--text);
-  background: var(--surface);
+  color: var(--accent);
+  background: var(--surface-alt);
   border-color: var(--border);
-  box-shadow: var(--shadow-sm);
   font-weight: 600;
 }
 
@@ -291,6 +289,8 @@ dialog h1,
   align-items: center;
   justify-content: center;
   gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -815,6 +815,8 @@ input[type='range']:focus-visible {
 }
 
 .path-text {
+  flex: 1;
+  min-width: 0;
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   overflow: hidden;
   text-overflow: ellipsis;
