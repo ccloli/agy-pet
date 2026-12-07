@@ -1,0 +1,7 @@
+{
+  "display_name": "Agy Pet Reply Bridge",
+  "description": "Optional bridge that lets the Agy Pet desktop bubble send text follow-up messages back to the active Antigravity App conversation via agentapi.",
+  "command": "node",
+  "args": ["../../dist/reply-bridge.mjs"],
+  "restart_policy": "always"
+}

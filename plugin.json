@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-pet",
+  "displayName": "Agy Pet",
+  "version": "0.1.0",
+  "description": "Lightweight floating desktop companion reacting to agent states, supporting Codex Pets and dsh-pet asset packs with built-in pet management.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/pet 打开宠物管理窗口并查看当前可用的宠物",
+    "/pet 搜索社区 Codex 宠物画廊并帮我安装一只宠物",
+    "/pet 查看当前桌宠状态并调整桌宠大小"
+  ],
+  "author": {
+    "name": "ccloli"
+  },
+  "license": "MIT",
+  "keywords": ["pet", "desktop-pet", "codex-pets", "dsh-pet", "companion", "status"]
+}
