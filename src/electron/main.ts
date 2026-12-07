@@ -5,10 +5,12 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   screen,
   shell,
   Tray,
   type MenuItemConstructorOptions,
+  type NativeImage,
 } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -597,6 +599,7 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
     width,
     height,
     useContentSize: true,
+    icon: loadAppIcon(),
     transparent: true,
     frame: false,
     thickFrame: false,
@@ -674,6 +677,22 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
   }
 }
 
+function loadAppIcon(size?: number): NativeImage {
+  const candidates = [
+    join(PLUGIN_ROOT, 'assets', 'icon.png'),
+    join(PLUGIN_ROOT, 'assets', 'tray-icon.png'),
+    join(PLUGIN_ROOT, 'assets', 'logo.svg'),
+  ];
+  for (const filePath of candidates) {
+    if (!existsSync(filePath)) continue;
+    const img = nativeImage.createFromPath(filePath);
+    if (!img.isEmpty()) {
+      return size ? img.resize({ width: size, height: size, quality: 'best' }) : img;
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
 function openManagerWindow(): void {
   if (managerWin && !managerWin.isDestroyed()) {
     if (managerWin.isMinimized()) managerWin.restore();
@@ -682,19 +701,34 @@ function openManagerWindow(): void {
     return;
   }
 
+  const appIcon = loadAppIcon();
   managerWin = new BrowserWindow({
-    width: 880,
-    height: 640,
-    minWidth: 680,
-    minHeight: 500,
+    width: 900,
+    height: 660,
+    minWidth: 700,
+    minHeight: 520,
     title: 'Agy Pet — 宠物管理与设置',
+    icon: appIcon.isEmpty() ? undefined : appIcon,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f172a' : '#f8fafc',
     autoHideMenuBar: true,
+    show: false,
     webPreferences: {
       preload: resolve(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  if (process.platform !== 'darwin') {
+    managerWin.removeMenu();
+  }
+
+  managerWin.once('ready-to-show', () => {
+    if (managerWin && !managerWin.isDestroyed()) {
+      managerWin.show();
+      managerWin.focus();
+    }
   });
 
   managerWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -716,14 +750,10 @@ function openManagerWindow(): void {
 }
 
 function createTrayIcon(): void {
-  const pngPath = join(PLUGIN_ROOT, 'assets', 'tray-icon.png');
-  const svgPath = join(PLUGIN_ROOT, 'assets', 'logo.svg');
-  const iconPath = existsSync(pngPath) ? pngPath : svgPath;
-  let icon = existsSync(iconPath)
-    ? nativeImage.createFromPath(iconPath)
-    : nativeImage.createEmpty();
-  if (!icon.isEmpty()) {
-    icon = icon.resize({ width: 16, height: 16 });
+  const trayPath = join(PLUGIN_ROOT, 'assets', 'tray-icon.png');
+  let icon = existsSync(trayPath) ? nativeImage.createFromPath(trayPath) : loadAppIcon(32);
+  if (!icon.isEmpty() && process.platform === 'darwin') {
+    icon = icon.resize({ width: 18, height: 18, quality: 'best' });
   }
   tray = new Tray(icon);
   tray.setToolTip('Agy Pet');

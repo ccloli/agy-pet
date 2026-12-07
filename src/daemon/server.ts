@@ -57,6 +57,7 @@ const ALLOWED_UI_FILES = new Set([
   'manager.css',
   'manager.js',
   'manager.js.map',
+  'logo.svg',
 ]);
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {

@@ -8,23 +8,48 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' http://127.0.0.1:* https: data: blob:; media-src 'self' http://127.0.0.1:* blob:; connect-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'none';"
     />
+    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <title>Agy Pet — 宠物管理与设置</title>
     <link rel="stylesheet" href="./manager.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <h1>Agy Pet</h1>
+        <img class="brand-logo" src="./logo.svg" width="28" height="28" alt="" draggable="false" />
+        <div class="brand-copy">
+          <h1>Agy Pet</h1>
+          <span class="brand-sub">桌面悬浮伴侣</span>
+        </div>
       </div>
       <nav class="tabs" role="tablist" aria-label="功能分区">
-        <button type="button" role="tab" class="tab is-active" data-tab="pets" aria-selected="true">
+        <button
+          type="button"
+          role="tab"
+          class="tab is-active"
+          data-tab="pets"
+          aria-controls="panel-pets"
+          aria-selected="true"
+        >
           我的宠物
         </button>
-        <button type="button" role="tab" class="tab" data-tab="gallery" aria-selected="false">
+        <button
+          type="button"
+          role="tab"
+          class="tab"
+          data-tab="gallery"
+          aria-controls="panel-gallery"
+          aria-selected="false"
+        >
           社区画廊
         </button>
-        <button type="button" role="tab" class="tab" data-tab="settings" aria-selected="false">
+        <button
+          type="button"
+          role="tab"
+          class="tab"
+          data-tab="settings"
+          aria-controls="panel-settings"
+          aria-selected="false"
+        >
           偏好设置
         </button>
       </nav>
@@ -43,7 +68,7 @@
         </div>
 
         <div class="dropzone" id="dropzone">
-          <p class="dropzone-title">支持拖拽导入本地资源包</p>
+          <p class="dropzone-title">拖拽本地宠物资源包到此处即可导入</p>
           <p class="dropzone-sub">
             兼容 Codex Pets（文件夹 / .zip / 单张 .webp 或 .png 精灵图）以及 dsh-pet
             素材包（config.jsonc + .webm）
@@ -81,66 +106,135 @@
       <!-- Tab 3: Settings -->
       <section class="panel" id="panel-settings" role="tabpanel" hidden>
         <div class="settings-card">
-          <h2>显示与交互</h2>
-          <label class="setting-row">
-            <span>缩放比例 (<strong id="val-scale">100%</strong>)</span>
-            <input type="range" id="cfg-scale" min="0.5" max="2" step="0.05" value="1" />
-          </label>
-          <label class="setting-row">
-            <span>窗口透明度 (<strong id="val-opacity">100%</strong>)</span>
-            <input type="range" id="cfg-opacity" min="0.3" max="1" step="0.05" value="1" />
-          </label>
-          <label class="setting-row">
-            <span>完成/异常气泡停留 (<strong id="val-bubble-sec">12s</strong>)</span>
-            <input type="range" id="cfg-bubble-sec" min="3" max="60" step="1" value="12" />
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-visible" />
-            <span>显示桌面悬浮宠</span>
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-top" />
-            <span>始终置顶显示</span>
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-lock" />
-            <span>锁定宠物位置（禁止拖拽移动）</span>
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-bubble" />
-            <span>展示 Agent 状态提醒气泡</span>
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-auto-hide-done" />
-            <span>任务完成后自动隐藏气泡（关闭时气泡常驻至确认/关闭，桌宠庆祝后自动恢复待机）</span>
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-cursor-look" />
-            <span
-              >跟随鼠标指针注视（Codex v2，默认开启；若收到 Computer Use
-              虚拟指针坐标则优先注视目标）</span
-            >
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-dsh-random" />
-            <span
-              >启用 dsh-pet
-              随机丰富动作（待机按权重插播分类动作、工作/点击多候选轮换；关闭则仅固定播放各槽位第 1
-              个动画）</span
-            >
-          </label>
+          <div class="card-head">
+            <h2>显示与交互</h2>
+          </div>
+
+          <div class="settings-group">
+            <label class="setting-row" for="cfg-scale">
+              <span class="setting-text">
+                <span class="setting-title">缩放比例</span>
+                <span class="setting-desc">等比调整桌面悬浮宠物的尺寸</span>
+              </span>
+              <span class="slider-control">
+                <input type="range" id="cfg-scale" min="0.5" max="2" step="0.05" value="1" />
+                <span class="setting-value" id="val-scale">100%</span>
+              </span>
+            </label>
+
+            <label class="setting-row" for="cfg-opacity">
+              <span class="setting-text">
+                <span class="setting-title">窗口透明度</span>
+                <span class="setting-desc">降低不透明度以减少对底部内容的遮挡</span>
+              </span>
+              <span class="slider-control">
+                <input type="range" id="cfg-opacity" min="0.3" max="1" step="0.05" value="1" />
+                <span class="setting-value" id="val-opacity">100%</span>
+              </span>
+            </label>
+
+            <label class="setting-row" for="cfg-bubble-sec">
+              <span class="setting-text">
+                <span class="setting-title">完成 / 异常气泡停留时长</span>
+                <span class="setting-desc">开启自动隐藏或发生异常时，提醒气泡保持显示的秒数</span>
+              </span>
+              <span class="slider-control">
+                <input type="range" id="cfg-bubble-sec" min="3" max="60" step="1" value="12" />
+                <span class="setting-value" id="val-bubble-sec">12s</span>
+              </span>
+            </label>
+          </div>
+
+          <div class="settings-group">
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">显示桌面悬浮宠</span>
+                <span class="setting-desc">控制悬浮桌宠窗口在桌面上的显示与隐藏</span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-visible" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">始终置顶显示</span>
+                <span class="setting-desc">让桌宠保持在其他应用窗口上方</span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-top" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">锁定宠物位置</span>
+                <span class="setting-desc">禁止左键拖拽移动桌宠，避免误触位移</span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-lock" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">展示 Agent 状态提醒气泡</span>
+                <span class="setting-desc">实时呈现多会话的思考、执行、等待确认与完成摘要</span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-bubble" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">任务完成后自动隐藏气泡</span>
+                <span class="setting-desc">
+                  关闭时完成气泡常驻至点击确认或关闭，桌宠庆祝结束后自动恢复待机
+                </span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-auto-hide-done" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">跟随鼠标指针注视</span>
+                <span class="setting-desc">
+                  仅 Codex v2 生效；收到 Computer Use 虚拟指针坐标时优先注视目标
+                </span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-cursor-look" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">启用 dsh-pet 随机丰富动作</span>
+                <span class="setting-desc">
+                  待机按权重插播分类动作、工作/点击多候选轮换；关闭则固定播放各槽位第 1 个动画
+                </span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-dsh-random" />
+            </label>
+          </div>
         </div>
 
         <div class="settings-card">
-          <h2>外部资源目录自动发现（只读复用）</h2>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-discover-codex" />
-            <span>自动扫描 Codex 宠物目录 (~/.codex/pets)</span>
-          </label>
-          <label class="setting-toggle">
-            <input type="checkbox" id="cfg-discover-dsh" />
-            <span>自动扫描 dsh-pet 目录 (~/.dsh/dsh-pet)</span>
-          </label>
+          <div class="card-head">
+            <h2>外部资源目录自动发现（只读复用）</h2>
+          </div>
+
+          <div class="settings-group">
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">自动扫描 Codex 宠物目录</span>
+                <span class="setting-desc">只读发现本地 <code>~/.codex/pets</code> 中的角色</span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-discover-codex" />
+            </label>
+
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title">自动扫描 dsh-pet 目录</span>
+                <span class="setting-desc"
+                  >只读发现本地 <code>~/.dsh/dsh-pet</code> 中的素材包</span
+                >
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-discover-dsh" />
+            </label>
+          </div>
+
           <div class="custom-dsh-section">
             <div class="custom-dsh-head">
               <span class="muted">额外本地 dsh-pet 目录（只读链接，不复制大文件）</span>
@@ -151,13 +245,13 @@
         </div>
 
         <div class="settings-card">
-          <h2>可选：气泡文字回复（Reply Bridge Sidecar）</h2>
-          <p class="reply-status-line">
-            当前状态：<strong id="reply-bridge-status">检测中…</strong>
-          </p>
-          <p class="muted">
+          <div class="card-head">
+            <h2>气泡文字回复（Reply Bridge Sidecar）</h2>
+            <span class="status-pill" id="reply-bridge-status">检测中…</span>
+          </div>
+          <p class="muted card-note">
             启用本插件内置的 <code>Agy Pet Reply Bridge</code> Sidecar（仅 Antigravity
-            App）后，任务完成时的宠物气泡底部会自动显示文字回复框，回车即可直接向对应会话继续发消息。未启用时默认保持纯提醒
+            App）后，任务完成时的宠物气泡支持一键展开文字回复框，回车即可直接向对应会话继续发消息。未启用时默认保持纯提醒
             + 点击切回主窗口模式。
           </p>
         </div>

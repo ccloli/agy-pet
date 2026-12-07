@@ -221,15 +221,30 @@ function renderMyPets(snap: DaemonSnapshot): void {
   }
 }
 
+function syncRangeVisual(el: HTMLInputElement, valueText: string): void {
+  el.style.setProperty('--attr-min', el.min || '0');
+  el.style.setProperty('--attr-max', el.max || '100');
+  el.style.setProperty('--control-value', el.value);
+  el.setAttribute('aria-valuetext', valueText);
+}
+
 function renderSettings(snap: DaemonSnapshot): void {
   const c = snap.config;
+  const scaleText = `${Math.round(c.scale * 100)}%`;
   cfgScaleEl.value = String(c.scale);
-  valScaleEl.textContent = `${Math.round(c.scale * 100)}%`;
+  valScaleEl.textContent = scaleText;
+  syncRangeVisual(cfgScaleEl, scaleText);
+
+  const opacityText = `${Math.round(c.opacity * 100)}%`;
   cfgOpacityEl.value = String(c.opacity);
-  valOpacityEl.textContent = `${Math.round(c.opacity * 100)}%`;
+  valOpacityEl.textContent = opacityText;
+  syncRangeVisual(cfgOpacityEl, opacityText);
+
   const sec = Math.round(c.bubbleDurationMs / 1000);
+  const secText = `${sec}s`;
   cfgBubbleSecEl.value = String(sec);
-  valBubbleSecEl.textContent = `${sec}s`;
+  valBubbleSecEl.textContent = secText;
+  syncRangeVisual(cfgBubbleSecEl, secText);
 
   cfgVisibleEl.checked = c.visible;
   cfgTopEl.checked = c.alwaysOnTop;
@@ -242,6 +257,12 @@ function renderSettings(snap: DaemonSnapshot): void {
   cfgDiscoverDshEl.checked = c.discoverDshDir;
 
   customDshListEl.replaceChildren();
+  if (c.customDshPaths.length === 0) {
+    const emptyLi = document.createElement('li');
+    emptyLi.className = 'path-item is-empty';
+    emptyLi.textContent = '暂未添加额外外部目录';
+    customDshListEl.appendChild(emptyLi);
+  }
   for (const dirPath of c.customDshPaths) {
     const li = document.createElement('li');
     li.className = 'path-item';
@@ -265,7 +286,9 @@ function renderSettings(snap: DaemonSnapshot): void {
   replyBridgeStatusEl.textContent = snap.replyBridgeAvailable
     ? '已连接（气泡可输入回复）'
     : '未启用';
-  replyBridgeStatusEl.className = snap.replyBridgeAvailable ? 'status-ok' : '';
+  replyBridgeStatusEl.className = snap.replyBridgeAvailable
+    ? 'status-pill status-ok'
+    : 'status-pill';
 }
 
 async function patchConfig(patch: Partial<AppConfig>): Promise<void> {
@@ -525,21 +548,27 @@ deleteDialog.addEventListener('close', async () => {
 
 // Settings inputs
 cfgScaleEl.addEventListener('input', () => {
-  valScaleEl.textContent = `${Math.round(Number(cfgScaleEl.value) * 100)}%`;
+  const text = `${Math.round(Number(cfgScaleEl.value) * 100)}%`;
+  valScaleEl.textContent = text;
+  syncRangeVisual(cfgScaleEl, text);
 });
 cfgScaleEl.addEventListener('change', () => {
   void patchConfig({ scale: Number(cfgScaleEl.value) });
 });
 
 cfgOpacityEl.addEventListener('input', () => {
-  valOpacityEl.textContent = `${Math.round(Number(cfgOpacityEl.value) * 100)}%`;
+  const text = `${Math.round(Number(cfgOpacityEl.value) * 100)}%`;
+  valOpacityEl.textContent = text;
+  syncRangeVisual(cfgOpacityEl, text);
 });
 cfgOpacityEl.addEventListener('change', () => {
   void patchConfig({ opacity: Number(cfgOpacityEl.value) });
 });
 
 cfgBubbleSecEl.addEventListener('input', () => {
-  valBubbleSecEl.textContent = `${cfgBubbleSecEl.value}s`;
+  const text = `${cfgBubbleSecEl.value}s`;
+  valBubbleSecEl.textContent = text;
+  syncRangeVisual(cfgBubbleSecEl, text);
 });
 cfgBubbleSecEl.addEventListener('change', () => {
   void patchConfig({ bubbleDurationMs: Number(cfgBubbleSecEl.value) * 1000 });
