@@ -25,12 +25,7 @@ export function parseImageDimensions(buf: Uint8Array): ImageDimensions | null {
   }
   if (isPng) {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (
-      buf[12] === 0x49 &&
-      buf[13] === 0x48 &&
-      buf[14] === 0x44 &&
-      buf[15] === 0x52
-    ) {
+    if (buf[12] === 0x49 && buf[13] === 0x48 && buf[14] === 0x44 && buf[15] === 0x52) {
       const width = view.getUint32(16, false);
       const height = view.getUint32(20, false);
       if (width > 0 && height > 0) {

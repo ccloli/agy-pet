@@ -96,7 +96,8 @@ export async function fetchGalleryIndex(
     const normalized = normalizeGalleryItem(item, rawBase, installedSlugs);
     if (!normalized) continue;
     if (q) {
-      const hay = `${normalized.id} ${normalized.name} ${normalized.localizedName ?? ''} ${normalized.author} ${normalized.description}`.toLowerCase();
+      const hay =
+        `${normalized.id} ${normalized.name} ${normalized.localizedName ?? ''} ${normalized.author} ${normalized.description}`.toLowerCase();
       if (!hay.includes(q)) continue;
     }
     entries.push(normalized);
@@ -106,7 +107,10 @@ export async function fetchGalleryIndex(
 
 export async function installGalleryPet(
   dataDir: string,
-  entry: Pick<GalleryEntry, 'id' | 'name' | 'description' | 'version' | 'petJsonUrl' | 'spritesheetUrl'>,
+  entry: Pick<
+    GalleryEntry,
+    'id' | 'name' | 'description' | 'version' | 'petJsonUrl' | 'spritesheetUrl'
+  >,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PetRecord> {
   if (!/^https?:\/\//i.test(entry.spritesheetUrl)) {

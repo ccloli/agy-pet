@@ -206,8 +206,7 @@ function playDshVideo(pet: PetRecord, animName: string, once: boolean): void {
 }
 
 function syncPetAsset(snap: DaemonSnapshot): void {
-  const nextPet =
-    snap.pets.find((p) => p.id === snap.config.activePetId) ?? snap.pets[0] ?? null;
+  const nextPet = snap.pets.find((p) => p.id === snap.config.activePetId) ?? snap.pets[0] ?? null;
   const petChanged = nextPet?.id !== currentPet?.id;
   currentPet = nextPet;
 
@@ -260,7 +259,8 @@ function syncPetAsset(snap: DaemonSnapshot): void {
 function syncBubble(snap: DaemonSnapshot): void {
   const { display, config, replyBridgeAvailable } = snap;
   const hasMessage = Boolean(display.title || display.detail);
-  const shouldShow = config.showBubble && hasMessage && (display.state !== 'idle' || display.waving);
+  const shouldShow =
+    config.showBubble && hasMessage && (display.state !== 'idle' || display.waving);
 
   bubbleEl.dataset.state = display.state;
   bubbleEl.hidden = !shouldShow;

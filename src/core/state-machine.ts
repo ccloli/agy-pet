@@ -50,7 +50,10 @@ function pickArgPath(args: Record<string, unknown> | undefined): string {
   return '';
 }
 
-function describeToolAction(toolName: string, args?: Record<string, unknown>): {
+function describeToolAction(
+  toolName: string,
+  args?: Record<string, unknown>,
+): {
   state: PetState;
   title: string;
   detail: string;

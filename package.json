@@ -15,7 +15,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,html,css}\" \"scripts/**/*.mjs\" \"*.json\"",
     "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
     "dev:pet": "npm run build && node dist/daemon-cli.mjs",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+    "check": "npm run build && npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
     "@electron/get": "^5.1.0",

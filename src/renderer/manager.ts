@@ -256,7 +256,9 @@ function renderSettings(snap: DaemonSnapshot): void {
     customDshListEl.appendChild(li);
   }
 
-  replyBridgeStatusEl.textContent = snap.replyBridgeAvailable ? '已连接（气泡可输入回复）' : '未启用';
+  replyBridgeStatusEl.textContent = snap.replyBridgeAvailable
+    ? '已连接（气泡可输入回复）'
+    : '未启用';
   replyBridgeStatusEl.className = snap.replyBridgeAvailable ? 'status-ok' : '';
 }
 

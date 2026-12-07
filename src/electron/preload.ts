@@ -20,7 +20,10 @@ const bridge = {
     ipcRenderer.send('agy:pet-move-by', { dx, dy });
   },
   commitPetPosition(): Promise<{ x: number; y: number } | null> {
-    return ipcRenderer.invoke('agy:pet-commit-position') as Promise<{ x: number; y: number } | null>;
+    return ipcRenderer.invoke('agy:pet-commit-position') as Promise<{
+      x: number;
+      y: number;
+    } | null>;
   },
   showContextMenu(): void {
     ipcRenderer.send('agy:show-context-menu');

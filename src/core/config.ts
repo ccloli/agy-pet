@@ -68,10 +68,8 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
         : base.activePetId,
     scale,
     opacity,
-    alwaysOnTop:
-      typeof input.alwaysOnTop === 'boolean' ? input.alwaysOnTop : base.alwaysOnTop,
-    lockPosition:
-      typeof input.lockPosition === 'boolean' ? input.lockPosition : base.lockPosition,
+    alwaysOnTop: typeof input.alwaysOnTop === 'boolean' ? input.alwaysOnTop : base.alwaysOnTop,
+    lockPosition: typeof input.lockPosition === 'boolean' ? input.lockPosition : base.lockPosition,
     visible: typeof input.visible === 'boolean' ? input.visible : base.visible,
     showBubble: typeof input.showBubble === 'boolean' ? input.showBubble : base.showBubble,
     bubbleDurationMs,
@@ -82,9 +80,7 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
           ? sanitizePosition(input.position)
           : base.position,
     discoverCodexDir:
-      typeof input.discoverCodexDir === 'boolean'
-        ? input.discoverCodexDir
-        : base.discoverCodexDir,
+      typeof input.discoverCodexDir === 'boolean' ? input.discoverCodexDir : base.discoverCodexDir,
     discoverDshDir:
       typeof input.discoverDshDir === 'boolean' ? input.discoverDshDir : base.discoverDshDir,
     customDshPaths,

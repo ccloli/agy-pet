@@ -1,11 +1,4 @@
-export type PetState =
-  | 'idle'
-  | 'thinking'
-  | 'working'
-  | 'review'
-  | 'waiting'
-  | 'done'
-  | 'error';
+export type PetState = 'idle' | 'thinking' | 'working' | 'review' | 'waiting' | 'done' | 'error';
 
 export type CodexRowName =
   | 'idle'

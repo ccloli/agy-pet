@@ -13,13 +13,7 @@ import { unzipSync } from 'fflate';
 import { readImageDimensions } from './image-meta.ts';
 import { parseJsonc } from './jsonc.ts';
 import { codexPetsDir, dshPetDir, isInsideDir, managedPetsDir } from './paths.ts';
-import type {
-  AppConfig,
-  CodexPetMeta,
-  DshPetMeta,
-  PetRecord,
-  PetSource,
-} from './types.ts';
+import type { AppConfig, CodexPetMeta, DshPetMeta, PetRecord, PetSource } from './types.ts';
 
 const MAX_ZIP_UNCOMPRESSED_BYTES = 150 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 1000;
@@ -87,23 +81,21 @@ export function loadCodexPetDir(dirPath: string, source: PetSource): PetRecord |
   const dims = readImageDimensions(spritesheetAbs);
   if (!dims) return null;
 
-  const declaredVersion = manifest.spriteVersionNumber === 2 ? 2 : manifest.spriteVersionNumber === 1 ? 1 : null;
+  const declaredVersion =
+    manifest.spriteVersionNumber === 2 ? 2 : manifest.spriteVersionNumber === 1 ? 1 : null;
   const inferredRows = Math.round(dims.height / 208);
   const version: 1 | 2 = declaredVersion ?? (inferredRows >= 11 ? 2 : 1);
   const rows = version === 2 ? 11 : 9;
   const columns = 8;
 
   const slug = sanitizeSlug(
-    typeof manifest.id === 'string' && manifest.id.trim() !== ''
-      ? manifest.id
-      : basename(absDir),
+    typeof manifest.id === 'string' && manifest.id.trim() !== '' ? manifest.id : basename(absDir),
   );
   const name =
     (typeof manifest.displayName === 'string' && manifest.displayName.trim()) ||
     (typeof manifest.name === 'string' && manifest.name.trim()) ||
     basename(absDir);
-  const description =
-    typeof manifest.description === 'string' ? manifest.description.trim() : '';
+  const description = typeof manifest.description === 'string' ? manifest.description.trim() : '';
 
   const codex: CodexPetMeta = {
     spritesheetFile,
@@ -143,7 +135,9 @@ interface RawDshConfig {
 function asStringArray(value: unknown): string[] {
   if (typeof value === 'string' && value.trim() !== '') return [value.trim()];
   if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map((v) => v.trim());
+  return value
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    .map((v) => v.trim());
 }
 
 function parseDshWorkStatus(raw: unknown): Array<string[]> {
@@ -328,7 +322,9 @@ export function discoverDshPetsInDir(dirPath: string, source: PetSource): PetRec
         }
       }
       animDirs.push(absDir);
-      const avatar = entries.find((f) => /^(?:logo|avatar|.*-avatar)\.(png|webp|jpg|jpeg|svg)$/i.test(f));
+      const avatar = entries.find((f) =>
+        /^(?:logo|avatar|.*-avatar)\.(png|webp|jpg|jpeg|svg)$/i.test(f),
+      );
       const rec = buildDshRecord({
         configPath: join(absDir, configFile),
         rootDir: absDir,
@@ -529,12 +525,9 @@ function importZipArchive(petsRoot: string, zipPath: string): PetRecord {
   const splitPaths = entries.map(([name]) => name.replace(/\\/g, '/').split('/').filter(Boolean));
   const firstSeg = splitPaths[0]?.[0];
   const hasSingleRoot =
-    Boolean(firstSeg) &&
-    splitPaths.every((parts) => parts.length > 1 && parts[0] === firstSeg);
+    Boolean(firstSeg) && splitPaths.every((parts) => parts.length > 1 && parts[0] === firstSeg);
 
-  const baseName = hasSingleRoot
-    ? firstSeg!
-    : basename(zipPath, extname(zipPath));
+  const baseName = hasSingleRoot ? firstSeg! : basename(zipPath, extname(zipPath));
   const slug = uniqueSlug(petsRoot, baseName);
   const destDir = join(petsRoot, slug);
   mkdirSync(destDir, { recursive: true });

@@ -86,11 +86,9 @@ test('daemon enforces token auth, processes hooks, serves ranged assets, and upd
 
     // Hook reporter CLI integrates via runtime.json and always prints {}
     const reporterScript = resolve('src/hook-reporter.ts');
-    const child = execFile(
-      process.execPath,
-      ['--experimental-strip-types', reporterScript],
-      { env },
-    );
+    const child = execFile(process.execPath, ['--experimental-strip-types', reporterScript], {
+      env,
+    });
     child.stdin?.end(
       JSON.stringify({
         hookEventName: 'Stop',

@@ -230,12 +230,7 @@ test('gallery fetches index and installs pet into managed dir', async () => {
       });
     };
 
-    const list = await fetchGalleryIndex(
-      'https://example.test/pets.json',
-      [],
-      '小猫',
-      mockFetch,
-    );
+    const list = await fetchGalleryIndex('https://example.test/pets.json', [], '小猫', mockFetch);
     assert.equal(list.length, 1);
     assert.equal(list[0]!.localizedName, '小猫');
 

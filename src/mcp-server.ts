@@ -184,8 +184,15 @@ async function main(): Promise<void> {
     'import_pet',
     'Import a local Codex Pets folder/zip/spritesheet or dsh-pet asset pack into the managed plugin library.',
     {
-      path: z.string().min(1).describe('Absolute path to a pet directory, .zip archive, or .webp/.png spritesheet'),
-      activate: z.boolean().optional().default(true).describe('Immediately switch to the imported pet'),
+      path: z
+        .string()
+        .min(1)
+        .describe('Absolute path to a pet directory, .zip archive, or .webp/.png spritesheet'),
+      activate: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe('Immediately switch to the imported pet'),
     },
     async ({ path, activate }) => {
       const res = await daemonFetch<{ pet: PetRecord }>(conn, '/api/pets/import', {
@@ -202,7 +209,11 @@ async function main(): Promise<void> {
     'search_gallery_pets',
     'Search the online community Codex Pets gallery (no Codex installation required).',
     {
-      query: z.string().optional().default('').describe('Optional search keyword (name, author, or id)'),
+      query: z
+        .string()
+        .optional()
+        .default('')
+        .describe('Optional search keyword (name, author, or id)'),
       limit: z.number().int().min(1).max(30).optional().default(12),
     },
     async ({ query, limit }) => {

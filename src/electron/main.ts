@@ -67,7 +67,12 @@ function clampWindowPosition(
 
   const wa = target.workArea;
   return {
-    x: Math.round(Math.min(Math.max(pos.x, wa.x - Math.round(width * 0.25)), wa.x + wa.width - Math.round(width * 0.75))),
+    x: Math.round(
+      Math.min(
+        Math.max(pos.x, wa.x - Math.round(width * 0.25)),
+        wa.x + wa.width - Math.round(width * 0.75),
+      ),
+    ),
     y: Math.round(Math.min(Math.max(pos.y, wa.y), wa.y + wa.height - Math.round(height * 0.65))),
   };
 }
@@ -443,11 +448,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('agy:pet-commit-position', async () => {
     if (!petWin || petWin.isDestroyed()) return null;
     const bounds = petWin.getBounds();
-    const clamped = clampWindowPosition(
-      { x: bounds.x, y: bounds.y },
-      bounds.width,
-      bounds.height,
-    );
+    const clamped = clampWindowPosition({ x: bounds.x, y: bounds.y }, bounds.width, bounds.height);
     if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
       petWin.setPosition(clamped.x, clamped.y, false);
     }
@@ -486,9 +487,7 @@ function registerIpcHandlers(): void {
         : {
             title: '选择宠物压缩包 (.zip) 或精灵图 (.webp / .png)',
             properties: ['openFile'],
-            filters: [
-              { name: 'Pet Packages & Spritesheets', extensions: ['zip', 'webp', 'png'] },
-            ],
+            filters: [{ name: 'Pet Packages & Spritesheets', extensions: ['zip', 'webp', 'png'] }],
           };
     const res = owner
       ? await dialog.showOpenDialog(owner, options)

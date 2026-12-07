@@ -204,9 +204,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
   const checkToken = (req: IncomingMessage, url: URL): boolean => {
     const headerVal = req.headers['x-agy-pet-token'];
     const supplied =
-      typeof headerVal === 'string'
-        ? headerVal
-        : (url.searchParams.get('token') ?? '');
+      typeof headerVal === 'string' ? headerVal : (url.searchParams.get('token') ?? '');
     if (supplied.length !== token.length) return false;
     return timingSafeEqual(Buffer.from(supplied), tokenBuf);
   };

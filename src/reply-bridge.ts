@@ -87,7 +87,8 @@ async function main(): Promise<void> {
 
     try {
       const body = await readJson(req);
-      const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
+      const conversationId =
+        typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (!conversationId || conversationId.length > 128) {
         sendJson(res, 400, { ok: false, error: 'Invalid conversationId' });
@@ -98,8 +99,14 @@ async function main(): Promise<void> {
         return;
       }
 
-      // Safe execFile invocation with argument array — no shell interpolation
-      await execFileAsync(agentapiBin, ['send-message', conversationId, text], {
+      // Safe execFile invocation with argument array — no shell interpolation.
+      // Supports .mjs/.js override scripts via process.execPath without needing .cmd wrappers on Windows.
+      const isNodeScript = /\.(?:m?js)$/i.test(agentapiBin);
+      const bin = isNodeScript ? process.execPath : agentapiBin;
+      const args = isNodeScript
+        ? [agentapiBin, 'send-message', conversationId, text]
+        : ['send-message', conversationId, text];
+      await execFileAsync(bin, args, {
         timeout: 15_000,
         windowsHide: true,
       });

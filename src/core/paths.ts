@@ -55,7 +55,13 @@ export function isInsideDir(rootDir: string, candidate: string, allowRoot = fals
   const target = resolve(candidate);
   const rel = relative(root, target);
   if (rel === '') return allowRoot;
-  return !rel.startsWith('..') && !rel.includes(`${sep}..${sep}`) && !rel.startsWith(`..${sep}`) && rel !== '..' && !/^[a-zA-Z]:/.test(rel);
+  return (
+    !rel.startsWith('..') &&
+    !rel.includes(`${sep}..${sep}`) &&
+    !rel.startsWith(`..${sep}`) &&
+    rel !== '..' &&
+    !/^[a-zA-Z]:/.test(rel)
+  );
 }
 
 /**
