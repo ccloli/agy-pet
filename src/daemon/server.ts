@@ -19,6 +19,7 @@ import {
   managedPetsDir,
   readJsonIfExists,
   runtimeInfoPath,
+  sessionStatePath,
   writePrivateJson,
 } from '../core/paths.ts';
 import {
@@ -229,6 +230,18 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
     autoHideDoneBubble: config.autoHideDoneBubble,
     locale: currentLocale(),
   });
+  const stateFile = sessionStatePath(env);
+  if (options.writeRuntimeFile !== false) {
+    const restored = store.restoreSnapshot(readJsonIfExists(stateFile));
+    if (restored) {
+      appendLog(
+        'daemon',
+        'INFO',
+        `Restored ${store.getDisplayState().activeSessionCount} active session(s) across reload`,
+        env,
+      );
+    }
+  }
   const titleResolver = new ConversationTitleResolver(env);
   let pets: PetRecord[] = discoverAllPets({
     pluginRoot: options.pluginRoot,
@@ -267,9 +280,59 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
     }
   };
 
+  let persistStateTimer: ReturnType<typeof setTimeout> | null = null;
+  const persistSessionStateNow = (): void => {
+    if (options.writeRuntimeFile === false) return;
+    if (persistStateTimer) {
+      clearTimeout(persistStateTimer);
+      persistStateTimer = null;
+    }
+    try {
+      writePrivateJson(stateFile, store.exportSnapshot());
+    } catch {
+      // ignore transient filesystem write error
+    }
+  };
+  const schedulePersistSessionState = (): void => {
+    if (options.writeRuntimeFile === false || persistStateTimer) return;
+    persistStateTimer = setTimeout(() => {
+      persistStateTimer = null;
+      persistSessionStateNow();
+    }, 250);
+    persistStateTimer.unref();
+  };
+
   const broadcastSnapshot = (): void => {
     snapshotVersion += 1;
+    schedulePersistSessionState();
     emitSse('snapshot', buildSnapshot());
+  };
+
+  let syncingLiveConvs = false;
+  const syncLiveConversationsFromHost = (): void => {
+    if (syncingLiveConvs) return;
+    syncingLiveConvs = true;
+    void titleResolver
+      .listConversations()
+      .then((list) => {
+        if (!list) return;
+        const changed = store.syncLiveConversations(list);
+        if (changed) {
+          appendLog(
+            'daemon',
+            'INFO',
+            `Reconciled live conversations from Antigravity (${list.filter((c) => c.runState === 'RUN_STATE_RUNNING' && !c.isSubagent).length} running)`,
+            env,
+          );
+          broadcastSnapshot();
+        }
+      })
+      .catch(() => {
+        // ignore startup lookup failure
+      })
+      .finally(() => {
+        syncingLiveConvs = false;
+      });
   };
 
   const rescanPets = (): PetRecord[] => {
@@ -674,6 +737,9 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
     writePrivateJson(rtFile, info);
   }
 
+  // Reconcile with live running conversations on startup (handles fresh enable or reload gaps)
+  syncLiveConversationsFromHost();
+
   // Periodic timer: prune expired terminal states & poll reply-bridge availability every 5s
   let ticks = 0;
   const timer = setInterval(() => {
@@ -683,8 +749,12 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       void probeReplyBridge(env).then((bridge) => {
         const nextAvail = bridge !== null;
         if (nextAvail !== replyBridgeAvailable) {
+          const justConnected = !replyBridgeAvailable && nextAvail;
           replyBridgeAvailable = nextAvail;
           broadcastSnapshot();
+          if (justConnected) {
+            syncLiveConversationsFromHost();
+          }
         }
       });
     }
@@ -705,6 +775,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       if (closed) return;
       closed = true;
       clearInterval(timer);
+      persistSessionStateNow();
       for (const client of sseClients) {
         client.end();
       }

@@ -21,6 +21,33 @@ export const STATE_PRIORITY: Record<PetState, number> = {
   idle: 10,
 };
 
+export interface LiveConversationSummary {
+  id: string;
+  title: string;
+  authoritative: boolean;
+  runState: string;
+  updatedAt?: number;
+  isSubagent?: boolean;
+}
+
+export interface PersistedSessionSnapshot {
+  version: 1;
+  savedAt: number;
+  sessions: SessionEntry[];
+  authoritativeTitles: Array<[string, string]>;
+  ignoredConversations: string[];
+}
+
+const VALID_PET_STATES = new Set<PetState>([
+  'idle',
+  'thinking',
+  'working',
+  'review',
+  'waiting',
+  'done',
+  'error',
+]);
+
 const REVIEW_TOOLS = new Set([
   'read_file',
   'view_file',
@@ -870,6 +897,179 @@ export class SessionStateStore {
     }
     if (removed) this.version += 1;
     return matched;
+  }
+
+  /**
+   * Exports non-idle sessions and title metadata so active conversations survive plugin reloads.
+   */
+  exportSnapshot(): PersistedSessionSnapshot {
+    this.prune();
+    return {
+      version: 1,
+      savedAt: this.now(),
+      sessions: [...this.sessions.values()].map((entry) => ({
+        ...entry,
+        lookTarget: entry.lookTarget ? { ...entry.lookTarget } : null,
+      })),
+      authoritativeTitles: [...this.authoritativeTitles.entries()].slice(-50),
+      ignoredConversations: [...this.ignoredConversations].slice(-100),
+    };
+  }
+
+  /**
+   * Restores previously persisted sessions after a daemon/plugin reload, automatically pruning
+   * expired or stale entries.
+   */
+  restoreSnapshot(raw: unknown): boolean {
+    if (!raw || typeof raw !== 'object') return false;
+    const snap = raw as Partial<PersistedSessionSnapshot>;
+    let changed = false;
+
+    if (Array.isArray(snap.ignoredConversations)) {
+      for (const id of snap.ignoredConversations) {
+        if (typeof id === 'string' && id.trim() !== '') {
+          this.ignoredConversations.add(id.trim());
+        }
+      }
+    }
+
+    if (Array.isArray(snap.authoritativeTitles)) {
+      for (const pair of snap.authoritativeTitles) {
+        if (
+          Array.isArray(pair) &&
+          typeof pair[0] === 'string' &&
+          typeof pair[1] === 'string' &&
+          pair[0].trim() !== '' &&
+          pair[1].trim() !== ''
+        ) {
+          this.authoritativeTitles.set(pair[0].trim(), pair[1].trim());
+        }
+      }
+    }
+
+    if (Array.isArray(snap.sessions)) {
+      for (const item of snap.sessions) {
+        if (!item || typeof item !== 'object') continue;
+        const convId = typeof item.conversationId === 'string' ? item.conversationId.trim() : '';
+        if (!convId || this.ignoredConversations.has(convId)) continue;
+        if (!VALID_PET_STATES.has(item.state) || item.state === 'idle') continue;
+        if (typeof item.updatedAt !== 'number' || !Number.isFinite(item.updatedAt)) continue;
+        if (this.sessions.has(convId)) continue;
+
+        this.sessions.set(convId, {
+          conversationId: convId,
+          state: item.state,
+          title: typeof item.title === 'string' ? item.title : '',
+          detail: typeof item.detail === 'string' ? item.detail : '',
+          workspaceName: typeof item.workspaceName === 'string' ? item.workspaceName : '',
+          needsWindowFocus: Boolean(item.needsWindowFocus),
+          canReply: Boolean(item.canReply),
+          updatedAt: item.updatedAt,
+          expiresAt:
+            typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt)
+              ? item.expiresAt
+              : null,
+          waveUntil:
+            typeof item.waveUntil === 'number' && Number.isFinite(item.waveUntil)
+              ? item.waveUntil
+              : null,
+          doneAnimUntil:
+            typeof item.doneAnimUntil === 'number' && Number.isFinite(item.doneAnimUntil)
+              ? item.doneAnimUntil
+              : null,
+          lookTarget: null,
+        });
+        changed = true;
+      }
+    }
+
+    this.prune();
+    if (changed) {
+      this.version += 1;
+    }
+    return this.sessions.size > 0;
+  }
+
+  /**
+   * Reconciles in-memory session state with Antigravity's live `ListConversations` runState:
+   *   - Hydrates any `RUN_STATE_RUNNING` top-level conversations missed before plugin load/reload.
+   *   - Clears stale restored active sessions whose runState is now `RUN_STATE_IDLE`.
+   */
+  syncLiveConversations(conversations: ReadonlyArray<LiveConversationSummary>): boolean {
+    const ts = this.now();
+    let changed = false;
+    const liveMap = new Map<string, LiveConversationSummary>();
+
+    for (const conv of conversations) {
+      const id = (conv.id ?? '').trim();
+      if (!id || id === 'default') continue;
+      if (conv.isSubagent) {
+        this.ignoreConversation(id);
+        continue;
+      }
+      if (this.ignoredConversations.has(id)) continue;
+      liveMap.set(id, conv);
+
+      const cleanTitle = (conv.title ?? '').replace(/\s+/g, ' ').trim();
+      if (cleanTitle) {
+        if (conv.authoritative) {
+          this.authoritativeTitles.set(id, cleanTitle);
+        } else if (!this.authoritativeTitles.has(id)) {
+          this.fallbackTitles.set(id, cleanTitle);
+        }
+      }
+
+      if (conv.runState === 'RUN_STATE_RUNNING') {
+        const existing = this.sessions.get(id);
+        const resolvedTitle =
+          this.authoritativeTitles.get(id) ||
+          cleanTitle ||
+          existing?.title ||
+          t(this.locale, 'pet.defaultConvTitle');
+        const effectiveTs =
+          typeof conv.updatedAt === 'number' && Number.isFinite(conv.updatedAt)
+            ? Math.max(conv.updatedAt, ts - 60_000)
+            : ts;
+
+        if (!existing || existing.state === 'done' || existing.state === 'idle') {
+          this.sessions.set(id, {
+            conversationId: id,
+            state: 'working',
+            title: resolvedTitle,
+            detail: t(this.locale, 'state.workingGeneric'),
+            workspaceName: existing?.workspaceName ?? '',
+            needsWindowFocus: false,
+            canReply: false,
+            updatedAt: effectiveTs,
+            expiresAt: null,
+            waveUntil: null,
+            doneAnimUntil: null,
+            lookTarget: null,
+          });
+          changed = true;
+        } else if (resolvedTitle && existing.title !== resolvedTitle) {
+          existing.title = resolvedTitle;
+          changed = true;
+        }
+      }
+    }
+
+    // Reconcile restored in-flight sessions that already settled to IDLE while reloading
+    for (const [id, entry] of this.sessions) {
+      if (entry.state !== 'thinking' && entry.state !== 'working' && entry.state !== 'review') {
+        continue;
+      }
+      const live = liveMap.get(id);
+      if (live && live.runState === 'RUN_STATE_IDLE') {
+        this.sessions.delete(id);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.version += 1;
+    }
+    return changed;
   }
 
   getDisplayState(): DisplayState {

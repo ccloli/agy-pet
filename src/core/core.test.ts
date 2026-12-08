@@ -793,3 +793,84 @@ test('fetchGalleryCatalog supports codexpet stats sorting and codex-pets.net API
   assert.equal(net.items[0]!.posterUrl, 'https://codex-pets.net/assets/pets/guga/poster.webp');
   assert.equal(net.sourceInfo.id, 'codex-pets');
 });
+
+test('SessionStateStore exports/restores active sessions across reload and reconciles live ListConversations runState', () => {
+  let now = 1_000_000;
+  const store1 = new SessionStateStore({
+    bubbleDurationMs: 12_000,
+    now: () => now,
+    locale: 'zh-CN',
+  });
+  store1.applyHook({
+    hookEventName: 'PreToolUse',
+    conversationId: 'conv-active',
+    toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } },
+  });
+  store1.setConversationTitle('conv-active', 'Active Build Task', true);
+
+  store1.applyHook({
+    hookEventName: 'PreToolUse',
+    conversationId: 'conv-finished-during-reload',
+    toolCall: { name: 'edit_file', args: { Path: '/a.ts' } },
+  });
+
+  const persisted = store1.exportSnapshot();
+  assert.equal(persisted.sessions.length, 2);
+
+  // Restore into a brand new store (simulating plugin reload 5 seconds later)
+  now += 5_000;
+  const store2 = new SessionStateStore({
+    bubbleDurationMs: 12_000,
+    now: () => now,
+    locale: 'zh-CN',
+  });
+  assert.equal(store2.restoreSnapshot(persisted), true);
+  assert.equal(store2.getDisplayState().state, 'working');
+  assert.equal(store2.getDisplayState().activeSessionCount, 2);
+
+  // Reconcile with live ListConversations:
+  // - conv-active is still running -> kept
+  // - conv-finished-during-reload is now IDLE -> cleared
+  // - conv-new-running was started before reload -> hydrated as working
+  // - conv-subagent is a subagent -> ignored
+  const changed = store2.syncLiveConversations([
+    {
+      id: 'conv-active',
+      title: 'Active Build Task',
+      authoritative: true,
+      runState: 'RUN_STATE_RUNNING',
+      updatedAt: now,
+    },
+    {
+      id: 'conv-finished-during-reload',
+      title: 'Old Task',
+      authoritative: true,
+      runState: 'RUN_STATE_IDLE',
+      updatedAt: now,
+    },
+    {
+      id: 'conv-new-running',
+      title: 'Fresh Background Task',
+      authoritative: true,
+      runState: 'RUN_STATE_RUNNING',
+      updatedAt: now,
+    },
+    {
+      id: 'conv-subagent',
+      title: 'Subagent',
+      authoritative: false,
+      runState: 'RUN_STATE_RUNNING',
+      isSubagent: true,
+    },
+  ]);
+
+  assert.equal(changed, true);
+  const display = store2.getDisplayState();
+  assert.equal(display.state, 'working');
+  const ids = display.sessions.map((s) => s.conversationId).sort();
+  assert.deepEqual(ids, ['conv-active', 'conv-new-running']);
+  assert.equal(
+    display.sessions.find((s) => s.conversationId === 'conv-new-running')?.title,
+    'Fresh Background Task',
+  );
+});

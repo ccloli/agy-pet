@@ -263,3 +263,56 @@ test('syncPluginManifestLogo updates installed plugin.json logo and skips git re
     rmSync(sandbox, { recursive: true, force: true });
   }
 });
+
+test('daemon persists active session state across restart/reload', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-reload-'));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AGY_PET_HOME: join(sandbox, 'home'),
+    CODEX_HOME: join(sandbox, 'codex'),
+    DSH_HOME: join(sandbox, 'dsh'),
+    ANTIGRAVITY_LS_ADDRESS: '',
+    ANTIGRAVITY_CSRF_TOKEN: '',
+  };
+
+  const d1 = await startDaemonServer({
+    pluginRoot: join(sandbox, 'plugin'),
+    dataDir: join(sandbox, 'data'),
+    env,
+  });
+
+  try {
+    const hookResp = await fetch(`${d1.baseUrl}/api/hook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-agy-pet-token': d1.token,
+      },
+      body: JSON.stringify({
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-reload-1',
+        toolCall: { name: 'run_command', args: { CommandLine: 'npm run build' } },
+      }),
+    });
+    assert.equal(hookResp.status, 200);
+    assert.equal(d1.getSnapshot().display.state, 'working');
+  } finally {
+    await d1.close();
+  }
+
+  // Start a fresh daemon instance pointing to the same AGY_PET_HOME (simulating plugin reload)
+  const d2 = await startDaemonServer({
+    pluginRoot: join(sandbox, 'plugin'),
+    dataDir: join(sandbox, 'data'),
+    env,
+  });
+
+  try {
+    const snap = d2.getSnapshot();
+    assert.equal(snap.display.state, 'working');
+    assert.equal(snap.display.conversationId, 'conv-reload-1');
+  } finally {
+    await d2.close();
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});

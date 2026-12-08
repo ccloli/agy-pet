@@ -39,6 +39,10 @@ export function runtimeInfoPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(agyPetHomeDir(env), 'runtime.json');
 }
 
+export function sessionStatePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(agyPetHomeDir(env), 'session-state.json');
+}
+
 export function replyBridgeInfoPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(agyPetHomeDir(env), 'reply-bridge.json');
 }

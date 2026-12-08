@@ -1,5 +1,6 @@
 import { appendLog } from '../core/logger.ts';
-import { fetchConversationTitleViaBridge } from './reply-client.ts';
+import type { LiveConversationSummary } from '../core/state-machine.ts';
+import { fetchConversationsViaBridge, fetchConversationTitleViaBridge } from './reply-client.ts';
 
 interface GetConversationResponse {
   id?: string;
@@ -97,6 +98,68 @@ export class ConversationTitleResolver {
     } catch {
       return null;
     }
+  }
+
+  private async listConversationsDirect(): Promise<LiveConversationSummary[] | null> {
+    if (!this.lsAddress || !this.csrfToken) return null;
+    const url = `http://${this.lsAddress}/product.v1.ConversationService/ListConversations`;
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'connect-protocol-version': '1',
+          'x-antigravity-csrf-token': this.csrfToken,
+        },
+        body: JSON.stringify({ pageSize: 20, includeArchived: false }),
+        signal: AbortSignal.timeout(1_500),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as {
+        conversations?: Array<{
+          id?: string;
+          metadata?: { parentConversationId?: string; rootConversationId?: string };
+          annotations?: { title?: string };
+          state?: { summary?: string; runState?: string; updateTime?: string };
+        }>;
+      };
+      const rawList = Array.isArray(data.conversations) ? data.conversations : [];
+      const out: LiveConversationSummary[] = [];
+      for (const conv of rawList) {
+        const id = (conv.id ?? '').trim();
+        if (!id) continue;
+        const parentId = (conv.metadata?.parentConversationId ?? '').trim();
+        const rootId = (conv.metadata?.rootConversationId ?? '').trim();
+        const isSubagent = Boolean(parentId || (rootId && rootId !== id));
+        const annotationsTitle = (conv.annotations?.title ?? '').trim();
+        const summary = (conv.state?.summary ?? '').trim();
+        const parsedTime =
+          typeof conv.state?.updateTime === 'string'
+            ? Date.parse(conv.state.updateTime)
+            : Number.NaN;
+        out.push({
+          id,
+          title: cleanTitle(annotationsTitle || summary),
+          authoritative: annotationsTitle.length > 0,
+          runState: (conv.state?.runState ?? '').trim() || 'RUN_STATE_IDLE',
+          ...(Number.isFinite(parsedTime) ? { updatedAt: parsedTime } : {}),
+          isSubagent,
+        });
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Lists recent interactive conversations with their current `runState` via Antigravity's
+   * official `ConversationService/ListConversations` API (direct or via reply-bridge).
+   */
+  async listConversations(): Promise<LiveConversationSummary[] | null> {
+    const direct = await this.listConversationsDirect();
+    if (direct) return direct;
+    return fetchConversationsViaBridge(this.env);
   }
 
   /**

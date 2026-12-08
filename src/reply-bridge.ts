@@ -17,23 +17,96 @@ const execFileAsync = promisify(execFile);
 const MAX_REPLY_CHARS = 4_000;
 const MAX_BODY_BYTES = 32 * 1024;
 
-interface GetConversationResponse {
+interface RawConversationObj {
   id?: string;
   metadata?: {
     parentConversationId?: string;
     rootConversationId?: string;
   };
   annotations?: { title?: string };
-  state?: { summary?: string };
-  conversation?: {
-    id?: string;
-    metadata?: {
-      parentConversationId?: string;
-      rootConversationId?: string;
+  state?: { summary?: string; runState?: string; updateTime?: string };
+}
+
+interface GetConversationResponse extends RawConversationObj {
+  conversation?: RawConversationObj;
+}
+
+interface ListConversationsResponse {
+  conversations?: RawConversationObj[];
+}
+
+async function fetchConversationsList(): Promise<{
+  ok: boolean;
+  conversations?: Array<{
+    id: string;
+    title: string;
+    authoritative: boolean;
+    runState: string;
+    updatedAt?: number;
+    isSubagent: boolean;
+  }>;
+  error?: string;
+  status?: number;
+}> {
+  const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+  const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+  if (!lsAddress || !csrfToken) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'ANTIGRAVITY_LS_ADDRESS or ANTIGRAVITY_CSRF_TOKEN unavailable in sidecar',
     };
-    annotations?: { title?: string };
-    state?: { summary?: string };
-  };
+  }
+  try {
+    const resp = await fetch(
+      `http://${lsAddress}/product.v1.ConversationService/ListConversations`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'connect-protocol-version': '1',
+          'x-antigravity-csrf-token': csrfToken,
+        },
+        body: JSON.stringify({ pageSize: 20, includeArchived: false }),
+        signal: AbortSignal.timeout(1_500),
+      },
+    );
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, error: `ListConversations HTTP ${resp.status}` };
+    }
+    const data = (await resp.json()) as ListConversationsResponse;
+    const rawList = Array.isArray(data.conversations) ? data.conversations : [];
+    const conversations = rawList
+      .map((conv) => {
+        const id = (conv.id ?? '').trim();
+        if (!id) return null;
+        const parentId = (conv.metadata?.parentConversationId ?? '').trim();
+        const rootId = (conv.metadata?.rootConversationId ?? '').trim();
+        const isSubagent = Boolean(parentId || (rootId && rootId !== id));
+        const annotationsTitle = (conv.annotations?.title ?? '').replace(/\s+/g, ' ').trim();
+        const summary = (conv.state?.summary ?? '').replace(/\s+/g, ' ').trim();
+        const parsedTime =
+          typeof conv.state?.updateTime === 'string'
+            ? Date.parse(conv.state.updateTime)
+            : Number.NaN;
+        return {
+          id,
+          title: annotationsTitle || summary,
+          authoritative: annotationsTitle.length > 0,
+          runState: (conv.state?.runState ?? '').trim() || 'RUN_STATE_IDLE',
+          ...(Number.isFinite(parsedTime) ? { updatedAt: parsedTime } : {}),
+          isSubagent,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    return { ok: true, conversations };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : 'ListConversations failed',
+    };
+  }
 }
 
 async function fetchConversationInfo(conversationId: string): Promise<{
@@ -219,6 +292,12 @@ async function main(): Promise<void> {
       }
       const info = await fetchConversationInfo(conversationId);
       sendJson(res, info.ok ? 200 : (info.status ?? 500), info);
+      return;
+    }
+
+    if (pathname === '/conversations' && req.method === 'GET') {
+      const list = await fetchConversationsList();
+      sendJson(res, list.ok ? 200 : (list.status ?? 500), list);
       return;
     }
 
