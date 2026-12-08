@@ -137,7 +137,7 @@ test('daemon enforces token auth, processes hooks, serves ranged assets, and upd
   }
 });
 
-test('electron-runtime builds cross-platform binary paths and mirror download URLs', () => {
+test('electron-runtime builds cross-platform binary paths and official-first mirror fallback URLs', () => {
   assert.equal(electronRelPath('win32'), 'electron.exe');
   assert.equal(electronRelPath('darwin'), join('Electron.app', 'Contents', 'MacOS', 'Electron'));
   assert.equal(electronRelPath('linux'), 'electron');
@@ -149,8 +149,8 @@ test('electron-runtime builds cross-platform binary paths and mirror download UR
 
   const defaultUrls = buildElectronDownloadUrls('43.9.1', {}, 'darwin', 'arm64');
   assert.deepEqual(defaultUrls, [
-    'https://npmmirror.com/mirrors/electron/v43.9.1/electron-v43.9.1-darwin-arm64.zip',
     'https://github.com/electron/electron/releases/download/v43.9.1/electron-v43.9.1-darwin-arm64.zip',
+    'https://npmmirror.com/mirrors/electron/v43.9.1/electron-v43.9.1-darwin-arm64.zip',
   ]);
 
   const customUrls = buildElectronDownloadUrls(
@@ -159,9 +159,67 @@ test('electron-runtime builds cross-platform binary paths and mirror download UR
     'darwin',
     'x64',
   );
-  assert.equal(
-    customUrls[0],
+  assert.deepEqual(customUrls, [
     'https://mirror.example.com/electron/v43.9.1/electron-v43.9.1-darwin-x64.zip',
+    'https://github.com/electron/electron/releases/download/v43.9.1/electron-v43.9.1-darwin-x64.zip',
+    'https://npmmirror.com/mirrors/electron/v43.9.1/electron-v43.9.1-darwin-x64.zip',
+  ]);
+
+  const npmmirrorCustom = buildElectronDownloadUrls(
+    '43.9.1',
+    { ELECTRON_MIRROR: 'https://npmmirror.com/mirrors/electron/' },
+    'win32',
+    'x64',
   );
-  assert.equal(customUrls.length, 3);
+  assert.deepEqual(npmmirrorCustom, [
+    'https://npmmirror.com/mirrors/electron/v43.9.1/electron-v43.9.1-win32-x64.zip',
+    'https://github.com/electron/electron/releases/download/v43.9.1/electron-v43.9.1-win32-x64.zip',
+  ]);
+});
+
+test('daemon-cli --check-electron detects missing and cached Electron binaries', async () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-electron-cli-'));
+  const cliScript = resolve('src/daemon-cli.ts');
+  const homeDir = join(sandbox, 'home');
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AGY_PET_HOME: homeDir,
+    DSH_HOME: join(sandbox, 'dsh'),
+    AGY_PET_ELECTRON_PATH: '',
+  };
+
+  const runCheck = () =>
+    new Promise<{ code: number | null; stdout: string }>((resOut, rejOut) => {
+      const child = execFile(
+        process.execPath,
+        [
+          '--experimental-strip-types',
+          cliScript,
+          '--plugin-root',
+          join(sandbox, 'plugin'),
+          '--check-electron',
+        ],
+        { env },
+      );
+      let stdout = '';
+      child.stdout?.on('data', (d) => (stdout += String(d)));
+      child.once('error', rejOut);
+      child.once('exit', (code) => resOut({ code, stdout: stdout.trim() }));
+    });
+
+  try {
+    const missing = await runCheck();
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stdout, '');
+
+    const fakeBin = join(homeDir, 'electron', electronRelPath());
+    mkdirSync(resolve(fakeBin, '..'), { recursive: true });
+    writeFileSync(fakeBin, 'fake-electron-binary');
+
+    const found = await runCheck();
+    assert.equal(found.code, 0);
+    assert.equal(found.stdout, fakeBin);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
 });

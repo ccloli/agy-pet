@@ -50,8 +50,8 @@ agy plugin install .
 
 启用插件后，`mcp_config.json` 会自动拉起本地守护进程与桌面悬浮小窗，`hooks.json` 会自动开始同步 Agent 运行状态。
 
-> 如果本机没有打包 Electron，首次启动时插件会按以下优先级查找或按需下载 Electron 运行时：
-> `AGY_PET_ELECTRON_PATH` → 插件目录 `node_modules/electron` → `~/.agy-pet/electron` → 复用已有的 `~/.dsh/electron` → 自动下载至 `~/.agy-pet/electron`（支持 `AGY_PET_ELECTRON_MIRROR` / `ELECTRON_MIRROR`）。
+> 如果本机没有打包 Electron，安装脚本（`install.sh` / `install.ps1` / `npm run install:local`）会自动检测并询问是否提前下载安装 Electron；若跳过，首次启动时也会按以下优先级查找或自动下载：
+> `AGY_PET_ELECTRON_PATH` → 插件目录 `node_modules/electron` → `~/.agy-pet/electron` → 复用已有的 `~/.dsh/electron` → 自动下载至 `~/.agy-pet/electron`（优先 GitHub 官方源，不可用时自动回退至 npmmirror，也支持 `AGY_PET_ELECTRON_MIRROR` / `ELECTRON_MIRROR`）。
 
 ### 本地独立调试（不启动 Antigravity）
 

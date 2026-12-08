@@ -11,7 +11,7 @@ import {
   statSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { promisify } from 'node:util';
@@ -19,9 +19,19 @@ import { agyPetHomeDir, dshHomeDir } from '../core/paths.ts';
 
 const execFileAsync = promisify(execFile);
 
-const DEFAULT_ELECTRON_VERSION = '43.9.1';
-const NPMMIRROR_BASE = 'https://npmmirror.com/mirrors/electron';
+export const DEFAULT_ELECTRON_VERSION = '43.9.1';
 const GITHUB_BASE = 'https://github.com/electron/electron/releases/download';
+const NPMMIRROR_BASE = 'https://npmmirror.com/mirrors/electron';
+
+const CONNECT_TIMEOUT_MS = 15_000;
+const STALL_TIMEOUT_MS = 30_000;
+const MAX_DOWNLOAD_TIMEOUT_MS = 300_000;
+
+export interface ElectronDownloadProgress {
+  url: string;
+  receivedBytes: number;
+  totalBytes: number;
+}
 
 let inFlightDownload: Promise<string | null> | null = null;
 
@@ -56,8 +66,8 @@ export function buildElectronDownloadUrls(
   if (customMirror) {
     candidates.push(`${customMirror}/v${cleanVer}/${zipName}`);
   }
-  candidates.push(`${NPMMIRROR_BASE}/v${cleanVer}/${zipName}`);
   candidates.push(`${GITHUB_BASE}/v${cleanVer}/${zipName}`);
+  candidates.push(`${NPMMIRROR_BASE}/v${cleanVer}/${zipName}`);
 
   return [...new Set(candidates)];
 }
@@ -99,18 +109,98 @@ function isLikelyZipFile(filePath: string): boolean {
   }
 }
 
-async function downloadZipToFile(url: string, destPath: string): Promise<void> {
-  const resp = await fetch(url, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(180_000),
-  });
-  if (!resp.ok || !resp.body) {
-    throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-  }
-  const nodeStream = Readable.fromWeb(resp.body as unknown as NodeWebReadableStream<Uint8Array>);
-  await pipeline(nodeStream, createWriteStream(destPath));
-  if (!isLikelyZipFile(destPath)) {
-    throw new Error('Downloaded file is not a valid Electron zip archive');
+async function downloadZipToFile(
+  url: string,
+  destPath: string,
+  options: {
+    connectTimeoutMs?: number;
+    stallTimeoutMs?: number;
+    maxDownloadTimeoutMs?: number;
+    onProgress?: (progress: ElectronDownloadProgress) => void;
+  } = {},
+): Promise<void> {
+  const connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+  const stallTimeoutMs = options.stallTimeoutMs ?? STALL_TIMEOUT_MS;
+  const maxDownloadTimeoutMs = options.maxDownloadTimeoutMs ?? MAX_DOWNLOAD_TIMEOUT_MS;
+
+  const controller = new AbortController();
+  let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    controller.abort(
+      new Error(`Connection timed out after ${Math.round(connectTimeoutMs / 1000)}s`),
+    );
+  }, connectTimeoutMs);
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearAllTimers = (): void => {
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    if (stallTimer) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+    if (maxTimer) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+  };
+
+  const resetStallTimer = (): void => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      controller.abort(new Error(`Download stalled for ${Math.round(stallTimeoutMs / 1000)}s`));
+    }, stallTimeoutMs);
+  };
+
+  try {
+    const resp = await fetch(url, {
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    if (!resp.ok || !resp.body) {
+      throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+    }
+
+    const totalBytes = Number(resp.headers.get('content-length')) || 0;
+    let receivedBytes = 0;
+
+    maxTimer = setTimeout(() => {
+      controller.abort(
+        new Error(`Download exceeded ${Math.round(maxDownloadTimeoutMs / 1000)}s timeout`),
+      );
+    }, maxDownloadTimeoutMs);
+    resetStallTimer();
+    options.onProgress?.({ url, receivedBytes: 0, totalBytes });
+
+    const progressStream = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        receivedBytes += chunk.length;
+        resetStallTimer();
+        options.onProgress?.({ url, receivedBytes, totalBytes });
+        callback(null, chunk);
+      },
+    });
+
+    const nodeStream = Readable.fromWeb(resp.body as unknown as NodeWebReadableStream<Uint8Array>);
+    await pipeline(nodeStream, progressStream, createWriteStream(destPath));
+    options.onProgress?.({ url, receivedBytes, totalBytes });
+
+    if (!isLikelyZipFile(destPath)) {
+      throw new Error('Downloaded file is not a valid Electron zip archive');
+    }
+  } catch (err) {
+    if (controller.signal.aborted && controller.signal.reason instanceof Error) {
+      throw controller.signal.reason;
+    }
+    throw err;
+  } finally {
+    clearAllTimers();
   }
 }
 
@@ -189,6 +279,7 @@ export async function ensureElectronBinary(
     allowDownload?: boolean;
     env?: NodeJS.ProcessEnv;
     onLog?: (msg: string) => void;
+    onProgress?: (progress: ElectronDownloadProgress) => void;
   } = {},
 ): Promise<string | null> {
   const env = options.env ?? process.env;
@@ -224,7 +315,7 @@ export async function ensureElectronBinary(
       for (const url of urls) {
         try {
           options.onLog?.(`Fetching Electron archive from ${url}`);
-          await downloadZipToFile(url, tmpZip);
+          await downloadZipToFile(url, tmpZip, { onProgress: options.onProgress });
           downloaded = true;
           break;
         } catch (err) {
@@ -239,6 +330,7 @@ export async function ensureElectronBinary(
         return null;
       }
 
+      options.onLog?.('Extracting Electron archive...');
       await extractElectronZip(tmpZip, stagingDir);
       const stagedExe = join(stagingDir, electronRelPath());
       if (!existsSync(stagedExe) || !isNonEmptyFile(stagedExe)) {
