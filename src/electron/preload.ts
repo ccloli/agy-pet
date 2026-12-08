@@ -19,6 +19,11 @@ export interface LayoutHint {
   bubbleOffsetX: number;
 }
 
+export interface BubbleMetrics {
+  visible: boolean;
+  height: number;
+}
+
 const bridge = {
   getConnection(): Promise<ElectronBridgeConfig> {
     return ipcRenderer.invoke('agy:get-connection') as Promise<ElectronBridgeConfig>;
@@ -46,6 +51,9 @@ const bridge = {
   },
   setIgnoreMouseEvents(ignore: boolean): void {
     ipcRenderer.send('agy:set-ignore-mouse', ignore);
+  },
+  reportBubbleMetrics(metrics: BubbleMetrics): void {
+    ipcRenderer.send('agy:bubble-metrics', metrics);
   },
   focusHost(): Promise<{ ok: boolean; message: string }> {
     return ipcRenderer.invoke('agy:focus-host') as Promise<{ ok: boolean; message: string }>;

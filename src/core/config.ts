@@ -45,12 +45,16 @@ function sanitizePosition(raw: unknown): WindowPosition | null {
   const obj = raw as {
     x?: unknown;
     y?: unknown;
+    anchor?: unknown;
     petOffsetX?: unknown;
     bubblePlacement?: unknown;
   };
   if (typeof obj.x !== 'number' || typeof obj.y !== 'number') return null;
   if (!Number.isFinite(obj.x) || !Number.isFinite(obj.y)) return null;
   const pos: WindowPosition = { x: Math.round(obj.x), y: Math.round(obj.y) };
+  if (obj.anchor === 'center') {
+    pos.anchor = 'center';
+  }
   if (typeof obj.petOffsetX === 'number' && Number.isFinite(obj.petOffsetX)) {
     const clampedOffset = Math.round(clamp(obj.petOffsetX, -240, 240));
     if (clampedOffset !== 0) {

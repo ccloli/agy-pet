@@ -86,13 +86,14 @@ await build({
   logLevel: 'info',
   entryPoints: {
     pet: resolve(ROOT, 'src/renderer/pet.ts'),
+    bubble: resolve(ROOT, 'src/renderer/bubble.ts'),
     manager: resolve(ROOT, 'src/renderer/manager.ts'),
   },
   outdir: resolve(DIST, 'renderer'),
 });
 
 // Copy static HTML, CSS & brand icon for renderer windows
-for (const file of ['pet.html', 'pet.css', 'manager.html', 'manager.css']) {
+for (const file of ['pet.html', 'bubble.html', 'pet.css', 'manager.html', 'manager.css']) {
   cpSync(resolve(ROOT, 'src/renderer', file), resolve(DIST, 'renderer', file));
 }
 cpSync(resolve(ROOT, 'assets/logo.svg'), resolve(DIST, 'renderer/logo.svg'));

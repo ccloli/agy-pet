@@ -88,43 +88,42 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 0;
+}
+
+.bubble-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   justify-content: flex-end;
   align-items: center;
-  padding: 8px 10px 10px;
-  gap: 8px;
+  padding: 14px 14px 8px;
 }
 
-.pet-shell[data-bubble-placement='bottom'] {
-  flex-direction: column-reverse;
-  /* In column-reverse, flex-end packs .pet-stage flush at the TOP of the window */
-  justify-content: flex-end;
-  padding-top: 4px;
+.bubble-shell[data-bubble-placement='bottom'] {
+  justify-content: flex-start;
+  padding: 8px 14px 14px;
 }
 
-.pet-shell[data-bubble-placement='bottom'] .bubble-stack {
+.bubble-shell[data-bubble-placement='bottom'] .bubble-stack {
   flex-direction: column-reverse;
 }
 
-.pet-shell[data-bubble-placement='bottom'] .bubble-card:not([open]) + .bubble-card {
+.bubble-shell[data-bubble-placement='bottom'] .bubble-card:not([open]) + .bubble-card {
   margin-top: 0;
   margin-bottom: -6px;
 }
 
-.pet-shell[data-bubble-placement='bottom'] .bubble-card[open] + .bubble-card {
+.bubble-shell[data-bubble-placement='bottom'] .bubble-card[open] + .bubble-card {
   margin-top: 0;
   margin-bottom: 6px;
 }
 
-.pet-shell[data-bubble-placement='bottom'] .bubble-card:not([open]) > .bubble-header {
+.bubble-shell[data-bubble-placement='bottom'] .bubble-card:not([open]) > .bubble-header {
   padding: 11px 10px 7px 12px;
-}
-
-.pet-shell .bubble-stack {
-  transform: translateX(var(--bubble-offset-x, 0px));
-}
-
-.pet-shell .pet-stage {
-  transform: translateX(var(--pet-offset-x, 0px));
 }
 
 .bubble-stack {

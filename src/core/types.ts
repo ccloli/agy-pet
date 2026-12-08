@@ -70,6 +70,7 @@ export type GallerySortMode = 'popular' | 'newest' | 'name';
 export interface WindowPosition {
   x: number;
   y: number;
+  anchor?: 'center';
   petOffsetX?: number;
   bubblePlacement?: 'top' | 'bottom';
 }

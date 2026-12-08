@@ -693,6 +693,12 @@ test('config defaults and persists dismissDoneOnHostFocus, gallery settings, and
     assert.equal(reloaded.gallerySource, 'codex-pets');
     assert.equal(reloaded.gallerySort, 'newest');
     assert.equal(reloaded.position?.bubblePlacement, 'bottom');
+
+    const centered = saveConfig(sandbox, {
+      position: { x: 420.4, y: 180.6, anchor: 'center' },
+    });
+    assert.deepEqual(centered.position, { x: 420, y: 181, anchor: 'center' });
+    assert.deepEqual(loadConfig(sandbox).position, { x: 420, y: 181, anchor: 'center' });
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }

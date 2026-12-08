@@ -26,7 +26,7 @@ import {
   type HostForegroundState,
   type HostForegroundWatcher,
 } from '../daemon/window-focus.ts';
-import type { LayoutHint } from './preload.ts';
+import type { BubbleMetrics, LayoutHint } from './preload.ts';
 
 // Suppress Electron's blocking native Error MessageBox for non-fatal main-process exceptions;
 // record full diagnostics to the plugin log file instead.
@@ -54,11 +54,14 @@ const userDataDir = join(DATA_DIR, 'electron-user-data');
 mkdirSync(userDataDir, { recursive: true });
 app.setPath('userData', userDataDir);
 
-const BASE_WIN_W = 300;
-const BASE_WIN_H = 380;
-const EXTRA_STACK_ROW_H = 34;
+const LEGACY_BASE_WIN_W = 300;
+const LEGACY_BASE_WIN_H = 380;
+const BUBBLE_WIN_W = 304;
+const BUBBLE_MIN_H = 120;
+const BUBBLE_MAX_H = 460;
 
 let petWin: BrowserWindow | null = null;
+let bubbleWin: BrowserWindow | null = null;
 let managerWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let latestSnapshot: DaemonSnapshot | null = null;
@@ -70,19 +73,24 @@ let latestHostFocus: HostForegroundState = { focused: false, title: '' };
 let lastPostedFocusKey = '';
 let lastLoggedHostTitle = '';
 let isQuitting = false;
-let currentExtraStackHeight = 0;
-let isIgnoringMouse = true;
+let isPetIgnoringMouse = true;
+let isBubbleIgnoringMouse = true;
 let lastDragActivityTs = 0;
-let isApplyingBounds = false;
+let isApplyingPetBounds = false;
+let isApplyingBubbleBounds = false;
 let isDragging = false;
 let dragPetOffsetX = 0;
 let dragPetOffsetY = 0;
-let currentLayoutHint: LayoutHint = { bubblePlacement: 'top', petOffsetX: 0, bubbleOffsetX: 0 };
+let bubbleReady = false;
+let bubbleMetrics: BubbleMetrics = { visible: false, height: 0 };
+let currentBubblePlacement: LayoutHint['bubblePlacement'] = 'top';
+let currentBubbleHeight = 160;
+let bubbleShowTimer: ReturnType<typeof setTimeout> | null = null;
 
-function applyIgnoreMouse(ignore: boolean, syncRenderer = false): void {
+function applyPetIgnoreMouse(ignore: boolean, syncRenderer = false): void {
   if (!petWin || petWin.isDestroyed()) return;
-  if (isIgnoringMouse === ignore) return;
-  isIgnoringMouse = ignore;
+  if (isPetIgnoringMouse === ignore) return;
+  isPetIgnoringMouse = ignore;
   if (ignore) {
     petWin.setIgnoreMouseEvents(true, { forward: true });
   } else {
@@ -93,27 +101,41 @@ function applyIgnoreMouse(ignore: boolean, syncRenderer = false): void {
   }
 }
 
+function applyBubbleIgnoreMouse(ignore: boolean, syncRenderer = false): void {
+  if (!bubbleWin || bubbleWin.isDestroyed()) return;
+  if (isBubbleIgnoringMouse === ignore) return;
+  isBubbleIgnoringMouse = ignore;
+  if (ignore) {
+    bubbleWin.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    bubbleWin.setIgnoreMouseEvents(false);
+  }
+  if (syncRenderer) {
+    bubbleWin.webContents.send('agy:ignore-mouse-sync', ignore);
+  }
+}
+
 function cancelActiveDrag(): void {
   const wasDragging = isDragging;
   isDragging = false;
   lastDragActivityTs = 0;
   if (wasDragging && petWin && !petWin.isDestroyed()) {
     petWin.webContents.send('agy:drag-cancel');
+    syncBubbleWindow({ delayShow: true });
   }
 }
 
-function sendLayoutHint(hint: LayoutHint, force = false): void {
-  if (
-    !force &&
-    hint.bubblePlacement === currentLayoutHint.bubblePlacement &&
-    hint.petOffsetX === currentLayoutHint.petOffsetX &&
-    hint.bubbleOffsetX === currentLayoutHint.bubbleOffsetX
-  ) {
+function sendBubbleLayoutHint(placement: LayoutHint['bubblePlacement'], force = false): void {
+  if (!force && placement === currentBubblePlacement) {
     return;
   }
-  currentLayoutHint = hint;
-  if (petWin && !petWin.isDestroyed()) {
-    petWin.webContents.send('agy:layout-hint', hint);
+  currentBubblePlacement = placement;
+  if (bubbleWin && !bubbleWin.isDestroyed()) {
+    bubbleWin.webContents.send('agy:layout-hint', {
+      bubblePlacement: placement,
+      petOffsetX: 0,
+      bubbleOffsetX: 0,
+    } satisfies LayoutHint);
   }
 }
 
@@ -129,36 +151,80 @@ function setPetBoundsSafe(x: number, y: number, width: number, height: number): 
   }
   const rx = Math.round(x);
   const ry = Math.round(y);
-  const rw = Math.max(240, Math.round(width));
-  const rh = Math.max(280, Math.round(height));
-  isApplyingBounds = true;
+  const rw = Math.max(160, Math.round(width));
+  const rh = Math.max(100, Math.round(height));
+  const cur = petWin.getBounds();
+  if (cur.x === rx && cur.y === ry && cur.width === rw && cur.height === rh) {
+    return;
+  }
+  isApplyingPetBounds = true;
   try {
     petWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
   } catch (err) {
     appendLog(
       'electron',
       'WARN',
-      `setBounds(${rx},${ry},${rw},${rh}) failed: ${err instanceof Error ? err.message : String(err)}`,
+      `petWin.setBounds(${rx},${ry},${rw},${rh}) failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   } finally {
-    isApplyingBounds = false;
+    isApplyingPetBounds = false;
   }
 }
 
-function computeExtraStackHeight(snap: DaemonSnapshot | null): number {
-  if (!snap?.config.showBubble) return 0;
-  const visibleCount = snap.display.sessions.filter(
-    (s) => Boolean(s.title || s.detail) && (s.state !== 'idle' || s.waving),
-  ).length;
-  return visibleCount > 1 ? Math.min(visibleCount - 1, 4) * EXTRA_STACK_ROW_H : 0;
+function setBubbleBoundsSafe(x: number, y: number, width: number, height: number): void {
+  if (!bubbleWin || bubbleWin.isDestroyed()) return;
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height)
+  ) {
+    return;
+  }
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const rw = Math.max(260, Math.round(width));
+  const rh = Math.max(BUBBLE_MIN_H, Math.round(height));
+  const cur = bubbleWin.getBounds();
+  if (cur.x === rx && cur.y === ry && cur.width === rw && cur.height === rh) {
+    return;
+  }
+  isApplyingBubbleBounds = true;
+  try {
+    bubbleWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
+  } catch (err) {
+    appendLog(
+      'electron',
+      'WARN',
+      `bubbleWin.setBounds(${rx},${ry},${rw},${rh}) failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    isApplyingBubbleBounds = false;
+  }
 }
 
-function petWindowDimensions(scale: number, extraHeight = 0): { width: number; height: number } {
+function hasInstalledPet(snap: DaemonSnapshot | null = latestSnapshot): boolean {
+  return Boolean(snap && snap.pets.length > 0);
+}
+
+function petWindowDimensions(
+  scale: number,
+  isDsh: boolean,
+  hasPet = true,
+): { width: number; height: number } {
+  if (!hasPet) {
+    return { width: 248, height: 112 };
+  }
   const s = Math.min(2, Math.max(0.5, scale || 1));
-  return {
-    width: Math.max(280, Math.round(BASE_WIN_W * Math.max(0.95, s))),
-    height: Math.max(340, Math.round(BASE_WIN_H * Math.max(0.9, s))) + extraHeight,
-  };
+  return isDsh
+    ? {
+        width: Math.max(200, Math.round(306 * s)),
+        height: Math.max(120, Math.round(192 * s)),
+      }
+    : {
+        width: Math.max(168, Math.round(188 * s)),
+        height: Math.max(120, Math.round(198 * s)),
+      };
 }
 
 function distanceToRect(px: number, py: number, rect: Electron.Rectangle): number {
@@ -201,14 +267,14 @@ function isActiveDshPet(snap: DaemonSnapshot | null = latestSnapshot): boolean {
   return activePet?.format === 'dsh-webm';
 }
 
-function getPetStageHalfHeight(scale: number, isDsh: boolean): number {
-  return Math.round((isDsh ? 88 : 91) * scale);
-}
-
 function getPetSafeBounds(
   scale: number,
   isDsh: boolean,
+  hasPet = true,
 ): { halfW: number; topHalfH: number; bottomHalfH: number } {
+  if (!hasPet) {
+    return { halfW: 112, topHalfH: 38, bottomHalfH: 38 };
+  }
   return {
     halfW: Math.round((isDsh ? 76 : 60) * scale) + 8,
     // Account for transparent top headroom inside spritesheets / 16:9 dsh-pet video frames
@@ -223,38 +289,31 @@ function getPetCenterFromWindow(
   winY: number,
   winW: number,
   winH: number,
-  scale: number,
-  isDsh: boolean,
-  hint: LayoutHint,
 ): { cx: number; cy: number } {
-  const halfPetH = getPetStageHalfHeight(scale, isDsh);
   return {
-    cx: winX + winW / 2 + hint.petOffsetX,
-    cy: hint.bubblePlacement === 'bottom' ? winY + 4 + halfPetH : winY + winH - 10 - halfPetH,
+    cx: winX + winW / 2,
+    cy: winY + winH / 2,
   };
 }
 
 /**
- * Computes window bounds + inner pet/bubble offsets from the pet's visual center.
- * Safe zone is tightly fitted to the pet's silhouette so it can park flush against
- * any screen edge (including the top edge, flipping bubbles underneath automatically).
- * Passing `lockBubblePlacement` keeps placement stable while actively dragging so the
- * window never jumps mid-drag when crossing monitor midpoints.
+ * Computes compact pet-only window bounds from the pet's visual center.
+ * Because bubbles live in a decoupled window (`bubbleWin`), `petWin` never changes
+ * height or internal offset when bubbles flip top/bottom — guaranteeing zero flash on release.
  */
-function solvePetLayout(
+function solvePetWindowBounds(
   desiredCx: number,
   desiredCy: number,
   width: number,
   height: number,
   scale: number,
   isDsh: boolean,
+  hasPet: boolean,
   clampToWorkArea: boolean,
-  lockBubblePlacement?: LayoutHint['bubblePlacement'],
-): { x: number; y: number; layout: LayoutHint } {
+): { x: number; y: number; cx: number; cy: number } {
   const target = pickNearestDisplay(desiredCx, desiredCy);
   const wa = target.workArea;
-  const { halfW, topHalfH, bottomHalfH } = getPetSafeBounds(scale, isDsh);
-  const halfPetH = getPetStageHalfHeight(scale, isDsh);
+  const { halfW, topHalfH, bottomHalfH } = getPetSafeBounds(scale, isDsh, hasPet);
 
   const cx = clampToWorkArea
     ? Math.min(Math.max(desiredCx, wa.x + halfW), wa.x + wa.width - halfW)
@@ -263,58 +322,26 @@ function solvePetLayout(
     ? Math.min(Math.max(desiredCy, wa.y + topHalfH), wa.y + wa.height - bottomHalfH)
     : desiredCy;
 
-  // Auto-flip bubbles below the pet when in the upper half without enough headroom above
-  const spaceAbove = cy - topHalfH - wa.y;
-  const spaceBelow = wa.y + wa.height - (cy + bottomHalfH);
-  const neededHeadroom = Math.max(120, height - halfPetH * 2 - 12);
-  const bubblePlacement: LayoutHint['bubblePlacement'] =
-    lockBubblePlacement ??
-    (spaceAbove < neededHeadroom && spaceBelow > spaceAbove ? 'bottom' : 'top');
-
-  const maxPetShift = Math.max(0, Math.floor(width / 2 - halfW));
-  const clampedWinX =
-    width >= wa.width
-      ? wa.x
-      : Math.round(Math.min(Math.max(cx - width / 2, wa.x), wa.x + wa.width - width));
-  const rawShift = Math.round(cx - (clampedWinX + width / 2));
-  const petOffsetX = Math.min(Math.max(rawShift, -maxPetShift), maxPetShift);
-  const winX = clampToWorkArea ? clampedWinX : Math.round(cx - width / 2 - petOffsetX);
-
-  const rawWinY =
-    bubblePlacement === 'bottom'
-      ? Math.round(cy - 4 - halfPetH)
-      : Math.round(cy + 10 + halfPetH - height);
-  const maxTopOverhang =
-    bubblePlacement === 'bottom'
-      ? Math.max(
-          0,
-          Math.min(halfPetH + 4 - topHalfH, process.platform === 'darwin' ? 18 : halfPetH),
-        )
-      : 0;
-  const minWinY = wa.y - maxTopOverhang;
-  const maxWinY = wa.y + wa.height - height;
-  const winY = clampToWorkArea
-    ? height >= wa.height
-      ? minWinY
-      : Math.round(Math.min(Math.max(rawWinY, minWinY), maxWinY))
-    : rawWinY;
-
-  const bubbleMaxOffset = Math.max(0, Math.floor((width - 20 - 276) / 2));
-  const bubbleOffsetX = Math.round(
-    Math.min(Math.max(petOffsetX, -bubbleMaxOffset), bubbleMaxOffset),
-  );
+  const rawWinX = Math.round(cx - width / 2);
+  let winY = Math.round(cy - height / 2);
+  if (clampToWorkArea && process.platform === 'darwin') {
+    // macOS menu bar clamps negative top overhang aggressively; stay gently tucked right under it
+    winY = Math.max(winY, wa.y - 12);
+  }
 
   return {
-    x: winX,
+    x: rawWinX,
     y: winY,
-    layout: { bubblePlacement, petOffsetX, bubbleOffsetX },
+    cx: rawWinX + width / 2,
+    cy: winY + height / 2,
   };
 }
 
-function solveInitialLayout(
+function solveInitialPetLayout(
   savedPos: {
     x: number;
     y: number;
+    anchor?: 'center';
     petOffsetX?: number;
     bubblePlacement?: 'top' | 'bottom';
   } | null,
@@ -322,27 +349,122 @@ function solveInitialLayout(
   height: number,
   scale: number,
   isDsh: boolean,
-): { x: number; y: number; layout: LayoutHint } {
-  const { halfW, bottomHalfH } = getPetSafeBounds(scale, isDsh);
+  hasPet: boolean,
+): { x: number; y: number; cx: number; cy: number } {
+  const { halfW, bottomHalfH } = getPetSafeBounds(scale, isDsh, hasPet);
   if (!savedPos || !Number.isFinite(savedPos.x) || !Number.isFinite(savedPos.y)) {
     const wa = screen.getPrimaryDisplay().workArea;
     const defaultCx = wa.x + wa.width - halfW - 4;
     const defaultCy = wa.y + wa.height - bottomHalfH - 4;
-    return solvePetLayout(defaultCx, defaultCy, width, height, scale, isDsh, true);
+    return solvePetWindowBounds(defaultCx, defaultCy, width, height, scale, isDsh, hasPet, true);
   }
 
-  const savedOffsetX =
+  if (savedPos.anchor === 'center') {
+    return solvePetWindowBounds(savedPos.x, savedPos.y, width, height, scale, isDsh, hasPet, true);
+  }
+
+  // Seamless migration from legacy single-window saved coordinates (300x380 top-left)
+  const s = Math.min(2, Math.max(0.5, scale || 1));
+  const legacyW = Math.max(280, Math.round(LEGACY_BASE_WIN_W * Math.max(0.95, s)));
+  const legacyH = Math.max(340, Math.round(LEGACY_BASE_WIN_H * Math.max(0.9, s)));
+  const legacyOffsetX =
     typeof savedPos.petOffsetX === 'number' && Number.isFinite(savedPos.petOffsetX)
       ? savedPos.petOffsetX
       : 0;
-  const halfPetH = getPetStageHalfHeight(scale, isDsh);
-  const baseH = height - currentExtraStackHeight;
-  const desiredCx = savedPos.x + width / 2 + savedOffsetX;
+  const legacyHalfPetH = Math.round((isDsh ? 88 : 91) * s);
+  const desiredCx = savedPos.x + legacyW / 2 + legacyOffsetX;
   const desiredCy =
     savedPos.bubblePlacement === 'bottom'
-      ? savedPos.y + 4 + halfPetH
-      : savedPos.y + baseH - 10 - halfPetH;
-  return solvePetLayout(desiredCx, desiredCy, width, height, scale, isDsh, true);
+      ? savedPos.y + 4 + legacyHalfPetH
+      : savedPos.y + legacyH - 10 - legacyHalfPetH;
+  return solvePetWindowBounds(desiredCx, desiredCy, width, height, scale, isDsh, hasPet, true);
+}
+
+function syncBubbleWindow(options: { delayShow?: boolean; forceLayout?: boolean } = {}): void {
+  if (!bubbleWin || bubbleWin.isDestroyed() || !petWin || petWin.isDestroyed()) return;
+
+  const shouldShow = Boolean(
+    latestSnapshot?.config.visible !== false &&
+    latestSnapshot?.config.showBubble !== false &&
+    bubbleMetrics.visible &&
+    !isDragging &&
+    bubbleReady,
+  );
+
+  if (bubbleShowTimer) {
+    clearTimeout(bubbleShowTimer);
+    bubbleShowTimer = null;
+  }
+
+  if (!shouldShow) {
+    if (bubbleWin.isVisible()) {
+      bubbleWin.hide();
+    }
+    applyBubbleIgnoreMouse(true, true);
+    return;
+  }
+
+  const scale = latestSnapshot?.config.scale ?? 1;
+  const isDsh = isActiveDshPet();
+  const hasPet = hasInstalledPet();
+  const petBounds = petWin.getBounds();
+  const { cx, cy } = getPetCenterFromWindow(
+    petBounds.x,
+    petBounds.y,
+    petBounds.width,
+    petBounds.height,
+  );
+  const target = pickNearestDisplay(cx, cy);
+  const wa = target.workArea;
+  const { topHalfH, bottomHalfH } = getPetSafeBounds(scale, isDsh, hasPet);
+
+  const bubbleW = BUBBLE_WIN_W;
+  const bubbleH = Math.max(
+    BUBBLE_MIN_H,
+    Math.min(BUBBLE_MAX_H, Math.ceil(bubbleMetrics.height) + 26),
+  );
+  currentBubbleHeight = bubbleH;
+
+  const spaceAbove = cy - topHalfH - wa.y;
+  const spaceBelow = wa.y + wa.height - (cy + bottomHalfH);
+  const placement: LayoutHint['bubblePlacement'] =
+    spaceAbove >= bubbleH + 4 ? 'top' : spaceBelow > spaceAbove ? 'bottom' : 'top';
+
+  const bubbleX =
+    bubbleW >= wa.width
+      ? wa.x
+      : Math.round(Math.min(Math.max(cx - bubbleW / 2, wa.x), wa.x + wa.width - bubbleW));
+  const rawBubbleY =
+    placement === 'bottom'
+      ? Math.round(cy + bottomHalfH - 4)
+      : Math.round(cy - topHalfH - bubbleH + 4);
+  const bubbleY =
+    bubbleH >= wa.height
+      ? wa.y
+      : Math.round(Math.min(Math.max(rawBubbleY, wa.y), wa.y + wa.height - bubbleH));
+
+  sendBubbleLayoutHint(placement, Boolean(options.forceLayout));
+  setBubbleBoundsSafe(bubbleX, bubbleY, bubbleW, bubbleH);
+
+  if (!bubbleWin.isVisible()) {
+    if (options.delayShow) {
+      bubbleShowTimer = setTimeout(() => {
+        bubbleShowTimer = null;
+        if (
+          bubbleWin &&
+          !bubbleWin.isDestroyed() &&
+          !isDragging &&
+          bubbleMetrics.visible &&
+          latestSnapshot?.config.visible !== false &&
+          latestSnapshot?.config.showBubble !== false
+        ) {
+          bubbleWin.showInactive();
+        }
+      }, 36);
+    } else {
+      bubbleWin.showInactive();
+    }
+  }
 }
 
 async function daemonRequest<T>(path: string, init: RequestInit = {}): Promise<T | null> {
@@ -640,6 +762,8 @@ function syncHostFocusWatcher(snap: DaemonSnapshot | null): void {
 function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const prevScale = latestSnapshot?.config.scale;
   const prevAlwaysOnTop = latestSnapshot?.config.alwaysOnTop;
+  const prevIsDsh = isActiveDshPet(latestSnapshot);
+  const prevHasPet = hasInstalledPet(latestSnapshot);
   latestSnapshot = snap;
   syncTrayIcon(snap.config.showTrayIcon ?? true);
   syncHostFocusWatcher(snap);
@@ -649,11 +773,12 @@ function applySnapshotToWindows(snap: DaemonSnapshot): void {
 
   if (!petWin || petWin.isDestroyed()) return;
 
+  const topLevel = process.platform === 'darwin' ? 'floating' : 'screen-saver';
   if (prevAlwaysOnTop !== snap.config.alwaysOnTop) {
-    petWin.setAlwaysOnTop(
-      snap.config.alwaysOnTop,
-      process.platform === 'darwin' ? 'floating' : 'screen-saver',
-    );
+    petWin.setAlwaysOnTop(snap.config.alwaysOnTop, topLevel);
+    if (bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.setAlwaysOnTop(snap.config.alwaysOnTop, topLevel);
+    }
   }
   if (snap.config.visible) {
     if (!petWin.isVisible()) petWin.showInactive();
@@ -661,37 +786,30 @@ function applySnapshotToWindows(snap: DaemonSnapshot): void {
     petWin.hide();
   }
 
-  const nextExtraHeight = computeExtraStackHeight(snap);
+  const nextIsDsh = isActiveDshPet(snap);
+  const nextHasPet = hasInstalledPet(snap);
   const scaleChanged = prevScale !== undefined && Math.abs(prevScale - snap.config.scale) > 0.01;
-  const stackHeightChanged = nextExtraHeight !== currentExtraStackHeight;
+  const shapeChanged =
+    prevScale !== undefined && (prevIsDsh !== nextIsDsh || prevHasPet !== nextHasPet);
 
-  if (scaleChanged || stackHeightChanged) {
-    const oldScale = prevScale ?? snap.config.scale;
-    const prevDim = petWindowDimensions(oldScale, currentExtraStackHeight);
+  if (scaleChanged || shapeChanged) {
     const bounds = petWin.getBounds();
-    const petCenter = getPetCenterFromWindow(
-      bounds.x,
-      bounds.y,
-      prevDim.width,
-      prevDim.height,
-      oldScale,
-      isActiveDshPet(snap),
-      currentLayoutHint,
-    );
-    currentExtraStackHeight = nextExtraHeight;
-    const { width, height } = petWindowDimensions(snap.config.scale, nextExtraHeight);
-    const solved = solvePetLayout(
+    const petCenter = getPetCenterFromWindow(bounds.x, bounds.y, bounds.width, bounds.height);
+    const { width, height } = petWindowDimensions(snap.config.scale, nextIsDsh, nextHasPet);
+    const solved = solvePetWindowBounds(
       petCenter.cx,
       petCenter.cy,
       width,
       height,
       snap.config.scale,
-      isActiveDshPet(snap),
+      nextIsDsh,
+      nextHasPet,
       true,
     );
     setPetBoundsSafe(solved.x, solved.y, width, height);
-    sendLayoutHint(solved.layout);
   }
+
+  syncBubbleWindow();
 }
 
 function startDaemonSseLoop(): void {
@@ -765,16 +883,17 @@ function startDaemonSseLoop(): void {
 
 function createPetWindow(initial: DaemonSnapshot | null): void {
   const scale = initial?.config.scale ?? 1;
-  currentExtraStackHeight = computeExtraStackHeight(initial);
-  const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
-  const pos = solveInitialLayout(
+  const isDsh = isActiveDshPet(initial);
+  const hasPet = hasInstalledPet(initial);
+  const { width, height } = petWindowDimensions(scale, isDsh, hasPet);
+  const pos = solveInitialPetLayout(
     initial?.config.position ?? null,
     width,
     height,
     scale,
-    isActiveDshPet(initial),
+    isDsh,
+    hasPet,
   );
-  currentLayoutHint = pos.layout;
 
   petWin = new BrowserWindow({
     x: pos.x,
@@ -818,20 +937,21 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
 
   petWin.once('ready-to-show', () => {
     if (!petWin || petWin.isDestroyed()) return;
-    isIgnoringMouse = true;
+    isPetIgnoringMouse = true;
     petWin.setIgnoreMouseEvents(true, { forward: true });
-    sendLayoutHint(currentLayoutHint, true);
     if (latestSnapshot?.config.visible !== false) {
       petWin.showInactive();
     }
+    syncBubbleWindow();
   });
 
   // Prevent Windows mixed-DPI WM_DPICHANGED from silently inflating the transparent window size
   petWin.on('resize', () => {
-    if (isApplyingBounds || !petWin || petWin.isDestroyed()) return;
+    if (isApplyingPetBounds || !petWin || petWin.isDestroyed()) return;
     const expected = petWindowDimensions(
       latestSnapshot?.config.scale ?? 1,
-      currentExtraStackHeight,
+      isActiveDshPet(),
+      hasInstalledPet(),
     );
     const cur = petWin.getBounds();
     if (Math.abs(cur.width - expected.width) > 1 || Math.abs(cur.height - expected.height) > 1) {
@@ -856,12 +976,93 @@ function createPetWindow(initial: DaemonSnapshot | null): void {
 
   petWin.on('closed', () => {
     petWin = null;
+    if (bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.destroy();
+      bubbleWin = null;
+    }
   });
 
   if (DAEMON_URL) {
     void petWin.loadURL(`${DAEMON_URL}/ui/pet.html`);
   } else {
     void petWin.loadFile(resolve(__dirname, '..', 'renderer', 'pet.html'));
+  }
+}
+
+function createBubbleWindow(initial: DaemonSnapshot | null): void {
+  bubbleReady = false;
+  bubbleWin = new BrowserWindow({
+    width: BUBBLE_WIN_W,
+    height: currentBubbleHeight,
+    useContentSize: true,
+    transparent: true,
+    frame: false,
+    thickFrame: false,
+    roundedCorners: false,
+    hasShadow: false,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: initial?.config.alwaysOnTop ?? true,
+    focusable: true,
+    show: false,
+    webPreferences: {
+      preload: resolve(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  if (initial?.config.alwaysOnTop !== false) {
+    bubbleWin.setAlwaysOnTop(true, process.platform === 'darwin' ? 'floating' : 'screen-saver');
+  }
+  if (process.platform !== 'win32') {
+    bubbleWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+  bubbleWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  bubbleWin.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    appendLog('electron', 'ERROR', `bubbleWin did-fail-load (${code}): ${desc} [${url}]`);
+  });
+  bubbleWin.webContents.on('console-message', (_e, level, msg) => {
+    if (level >= 2) appendLog('electron:bubble', level >= 3 ? 'ERROR' : 'WARN', msg);
+  });
+
+  bubbleWin.once('ready-to-show', () => {
+    if (!bubbleWin || bubbleWin.isDestroyed()) return;
+    bubbleReady = true;
+    isBubbleIgnoringMouse = true;
+    bubbleWin.setIgnoreMouseEvents(true, { forward: true });
+    syncBubbleWindow({ forceLayout: true });
+  });
+
+  bubbleWin.on('resize', () => {
+    if (isApplyingBubbleBounds || !bubbleWin || bubbleWin.isDestroyed()) return;
+    const cur = bubbleWin.getBounds();
+    if (Math.abs(cur.width - BUBBLE_WIN_W) > 1 || Math.abs(cur.height - currentBubbleHeight) > 1) {
+      queueMicrotask(() => {
+        if (!bubbleWin || bubbleWin.isDestroyed()) return;
+        const latest = bubbleWin.getBounds();
+        setBubbleBoundsSafe(latest.x, latest.y, BUBBLE_WIN_W, currentBubbleHeight);
+      });
+    }
+  });
+
+  bubbleWin.on('blur', () => {
+    if (process.platform === 'win32' && bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.setBackgroundColor('#00000000');
+    }
+  });
+
+  bubbleWin.on('closed', () => {
+    bubbleWin = null;
+    bubbleReady = false;
+  });
+
+  if (DAEMON_URL) {
+    void bubbleWin.loadURL(`${DAEMON_URL}/ui/bubble.html`);
+  } else {
+    void bubbleWin.loadFile(resolve(__dirname, '..', 'renderer', 'bubble.html'));
   }
 }
 
@@ -957,20 +1158,34 @@ function createTrayIcon(): void {
 
 function startCursorTracking(): void {
   cursorTimer = setInterval(() => {
+    const ptCheck = screen.getCursorScreenPoint();
+
+    // Safety net: restore click-through on bubbleWin if pointer leaves its bounds quickly
+    if (!isBubbleIgnoringMouse && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
+      const b = bubbleWin.getBounds();
+      const insideBubble =
+        ptCheck.x >= b.x &&
+        ptCheck.x <= b.x + b.width &&
+        ptCheck.y >= b.y &&
+        ptCheck.y <= b.y + b.height;
+      if (!insideBubble) {
+        applyBubbleIgnoreMouse(true, true);
+      }
+    }
+
     if (!petWin || petWin.isDestroyed() || !petWin.isVisible()) return;
 
     const bounds = petWin.getBounds();
 
     // Safety net: restore transparent click-through if pointer leaves window bounds quickly
-    if (!isIgnoringMouse && Date.now() - lastDragActivityTs > 250) {
-      const ptCheck = screen.getCursorScreenPoint();
+    if (!isPetIgnoringMouse && Date.now() - lastDragActivityTs > 250) {
       const insideBounds =
         ptCheck.x >= bounds.x &&
         ptCheck.x <= bounds.x + bounds.width &&
         ptCheck.y >= bounds.y &&
         ptCheck.y <= bounds.y + bounds.height;
       if (!insideBounds) {
-        applyIgnoreMouse(true, true);
+        applyPetIgnoreMouse(true, true);
       }
     }
 
@@ -978,17 +1193,7 @@ function startCursorTracking(): void {
     const activePet = latestSnapshot?.pets.find((p) => p.id === activeId);
     if (activePet?.format !== 'codex-v2') return;
 
-    const scale = latestSnapshot?.config.scale ?? 1;
-    // Pet center accounts for both vertical bubble placement and horizontal corner shift
-    const petCenter = getPetCenterFromWindow(
-      bounds.x,
-      bounds.y,
-      bounds.width,
-      bounds.height,
-      scale,
-      false,
-      currentLayoutHint,
-    );
+    const petCenter = getPetCenterFromWindow(bounds.x, bounds.y, bounds.width, bounds.height);
     const petCx = petCenter.cx;
     const petCy = petCenter.cy;
 
@@ -1041,29 +1246,27 @@ function registerIpcHandlers(): void {
     isDragging = false;
     lastDragActivityTs = 0;
     const scale = latestSnapshot?.config.scale ?? 1;
-    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
-    const bounds = petWin.getBounds();
     const isDsh = isActiveDshPet();
-    const petCenter = getPetCenterFromWindow(
-      bounds.x,
-      bounds.y,
+    const hasPet = hasInstalledPet();
+    const { width, height } = petWindowDimensions(scale, isDsh, hasPet);
+    const bounds = petWin.getBounds();
+    const petCenter = getPetCenterFromWindow(bounds.x, bounds.y, width, height);
+    const solved = solvePetWindowBounds(
+      petCenter.cx,
+      petCenter.cy,
       width,
       height,
       scale,
       isDsh,
-      currentLayoutHint,
+      hasPet,
+      true,
     );
-    const solved = solvePetLayout(petCenter.cx, petCenter.cy, width, height, scale, isDsh, true);
-    sendLayoutHint(solved.layout);
     setPetBoundsSafe(solved.x, solved.y, width, height);
-    // Normalize saved y to base window height so multi-session headroom never drifts saved position
-    const savedY =
-      solved.layout.bubblePlacement === 'bottom' ? solved.y : solved.y + currentExtraStackHeight;
+    syncBubbleWindow({ delayShow: true });
     const savedPos = {
-      x: solved.x,
-      y: savedY,
-      ...(solved.layout.petOffsetX !== 0 ? { petOffsetX: solved.layout.petOffsetX } : {}),
-      bubblePlacement: solved.layout.bubblePlacement,
+      x: Math.round(solved.cx),
+      y: Math.round(solved.cy),
+      anchor: 'center' as const,
     };
     await daemonRequest('/api/config', {
       method: 'PATCH',
@@ -1076,22 +1279,14 @@ function registerIpcHandlers(): void {
     if (!petWin || petWin.isDestroyed()) return;
     if (latestSnapshot?.config.lockPosition) return;
     const cursor = screen.getCursorScreenPoint();
-    const scale = latestSnapshot?.config.scale ?? 1;
-    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
     const bounds = petWin.getBounds();
-    const petCenter = getPetCenterFromWindow(
-      bounds.x,
-      bounds.y,
-      width,
-      height,
-      scale,
-      isActiveDshPet(),
-      currentLayoutHint,
-    );
+    const petCenter = getPetCenterFromWindow(bounds.x, bounds.y, bounds.width, bounds.height);
     dragPetOffsetX = cursor.x - petCenter.cx;
     dragPetOffsetY = cursor.y - petCenter.cy;
     isDragging = true;
     lastDragActivityTs = Date.now();
+    // Hide bubble window cleanly while dragging so pet moves smoothly with zero distraction
+    syncBubbleWindow();
   });
 
   ipcMain.on('agy:drag-move', () => {
@@ -1100,21 +1295,22 @@ function registerIpcHandlers(): void {
     lastDragActivityTs = Date.now();
     const cursor = screen.getCursorScreenPoint();
     const scale = latestSnapshot?.config.scale ?? 1;
-    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
+    const isDsh = isActiveDshPet();
+    const hasPet = hasInstalledPet();
+    const { width, height } = petWindowDimensions(scale, isDsh, hasPet);
     const desiredCx = cursor.x - dragPetOffsetX;
     const desiredCy = cursor.y - dragPetOffsetY;
-    const solved = solvePetLayout(
+    const solved = solvePetWindowBounds(
       desiredCx,
       desiredCy,
       width,
       height,
       scale,
-      isActiveDshPet(),
+      isDsh,
+      hasPet,
       false,
-      currentLayoutHint.bubblePlacement,
     );
     setPetBoundsSafe(solved.x, solved.y, width, height);
-    sendLayoutHint(solved.layout);
   });
 
   ipcMain.handle('agy:drag-end', () => commitPosition());
@@ -1134,29 +1330,23 @@ function registerIpcHandlers(): void {
     }
     lastDragActivityTs = Date.now();
     const scale = latestSnapshot?.config.scale ?? 1;
-    const { width, height } = petWindowDimensions(scale, currentExtraStackHeight);
+    const isDsh = isActiveDshPet();
+    const hasPet = hasInstalledPet();
+    const { width, height } = petWindowDimensions(scale, isDsh, hasPet);
     const bounds = petWin.getBounds();
-    const petCenter = getPetCenterFromWindow(
-      bounds.x,
-      bounds.y,
-      width,
-      height,
-      scale,
-      isActiveDshPet(),
-      currentLayoutHint,
-    );
-    const solved = solvePetLayout(
+    const petCenter = getPetCenterFromWindow(bounds.x, bounds.y, width, height);
+    const solved = solvePetWindowBounds(
       petCenter.cx + dx,
       petCenter.cy + dy,
       width,
       height,
       scale,
-      isActiveDshPet(),
+      isDsh,
+      hasPet,
       false,
-      currentLayoutHint.bubblePlacement,
     );
     setPetBoundsSafe(solved.x, solved.y, width, height);
-    sendLayoutHint(solved.layout);
+    syncBubbleWindow();
   });
 
   ipcMain.handle('agy:pet-commit-position', () => commitPosition());
@@ -1166,8 +1356,22 @@ function registerIpcHandlers(): void {
     Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: petWin });
   });
 
-  ipcMain.on('agy:set-ignore-mouse', (_event, ignore: boolean) => {
-    applyIgnoreMouse(Boolean(ignore));
+  ipcMain.on('agy:set-ignore-mouse', (event, ignore: boolean) => {
+    const senderWin = BrowserWindow.fromWebContents(event.sender);
+    if (senderWin && bubbleWin && senderWin === bubbleWin) {
+      applyBubbleIgnoreMouse(Boolean(ignore));
+    } else {
+      applyPetIgnoreMouse(Boolean(ignore));
+    }
+  });
+
+  ipcMain.on('agy:bubble-metrics', (_event, raw: BubbleMetrics | null) => {
+    if (!raw || typeof raw.visible !== 'boolean' || typeof raw.height !== 'number') return;
+    bubbleMetrics = {
+      visible: raw.visible,
+      height: Number.isFinite(raw.height) ? Math.max(0, raw.height) : 0,
+    };
+    syncBubbleWindow();
   });
 
   ipcMain.handle('agy:focus-host', async () => {
@@ -1228,7 +1432,15 @@ if (!singleLock) {
     isQuitting = true;
     sseAbort?.abort();
     if (cursorTimer) clearInterval(cursorTimer);
+    if (bubbleShowTimer) {
+      clearTimeout(bubbleShowTimer);
+      bubbleShowTimer = null;
+    }
     stopHostFocusWatcher();
+    if (bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.destroy();
+      bubbleWin = null;
+    }
   });
 
   void app.whenReady().then(async () => {
@@ -1251,6 +1463,7 @@ if (!singleLock) {
     registerIpcHandlers();
     latestSnapshot = await daemonRequest<DaemonSnapshot>('/api/snapshot');
     createPetWindow(latestSnapshot);
+    createBubbleWindow(latestSnapshot);
     syncTrayIcon(latestSnapshot?.config.showTrayIcon ?? true);
     syncHostFocusWatcher(latestSnapshot);
     startDaemonSseLoop();

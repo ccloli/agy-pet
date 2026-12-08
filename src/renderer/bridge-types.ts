@@ -1,4 +1,9 @@
-import type { CursorVector, ElectronBridgeConfig, LayoutHint } from '../electron/preload.ts';
+import type {
+  BubbleMetrics,
+  CursorVector,
+  ElectronBridgeConfig,
+  LayoutHint,
+} from '../electron/preload.ts';
 
 export interface AgyPetBridge {
   getConnection(): Promise<ElectronBridgeConfig>;
@@ -9,6 +14,7 @@ export interface AgyPetBridge {
   commitPetPosition(): Promise<{ x: number; y: number } | null>;
   showContextMenu(): void;
   setIgnoreMouseEvents(ignore: boolean): void;
+  reportBubbleMetrics(metrics: BubbleMetrics): void;
   focusHost(): Promise<{ ok: boolean; message: string }>;
   openManager(): void;
   openPetsFolder(): Promise<boolean>;
