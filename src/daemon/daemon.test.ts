@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { startDaemonServer } from './server.ts';
+import { startDaemonServer, syncPluginManifestLogo } from './server.ts';
 import {
   buildElectronDownloadUrls,
   electronRelPath,
@@ -219,6 +219,46 @@ test('daemon-cli --check-electron detects missing and cached Electron binaries',
     const found = await runCheck();
     assert.equal(found.code, 0);
     assert.equal(found.stdout, fakeBin);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('syncPluginManifestLogo updates installed plugin.json logo and skips git repositories', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-manifest-logo-'));
+  try {
+    const installedDir = join(sandbox, 'installed');
+    mkdirSync(join(installedDir, 'assets', 'icons'), { recursive: true });
+    writeFileSync(join(installedDir, 'assets', 'logo.svg'), '<svg/>');
+    writeFileSync(join(installedDir, 'assets', 'icons', 'peek-arch.png'), 'png');
+    writeFileSync(
+      join(installedDir, 'plugin.json'),
+      JSON.stringify({ name: 'agy-pet', logo: 'assets/logo.svg' }, null, 2),
+    );
+
+    assert.equal(syncPluginManifestLogo(installedDir, 'peek-arch'), true);
+    const updated = JSON.parse(readFileSync(join(installedDir, 'plugin.json'), 'utf8')) as {
+      logo: string;
+    };
+    assert.equal(updated.logo, 'assets/icons/peek-arch.png');
+
+    // No-op when already synced
+    assert.equal(syncPluginManifestLogo(installedDir, 'peek-arch'), false);
+
+    // Switches back to classic SVG cleanly
+    assert.equal(syncPluginManifestLogo(installedDir, 'classic-svg'), true);
+    const backToSvg = JSON.parse(readFileSync(join(installedDir, 'plugin.json'), 'utf8')) as {
+      logo: string;
+    };
+    assert.equal(backToSvg.logo, 'assets/logo.svg');
+
+    // Skips git working trees so dev mode never dirties tracked plugin.json
+    mkdirSync(join(installedDir, '.git'), { recursive: true });
+    assert.equal(syncPluginManifestLogo(installedDir, 'peek-arch'), false);
+    const unchanged = JSON.parse(readFileSync(join(installedDir, 'plugin.json'), 'utf8')) as {
+      logo: string;
+    };
+    assert.equal(unchanged.logo, 'assets/logo.svg');
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }

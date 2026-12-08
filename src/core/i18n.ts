@@ -161,6 +161,15 @@ const ZH_CN = {
   'settings.galleryEnabledTitle': '启用社区画廊（在线数据源）',
   'settings.galleryEnabledDesc':
     '关闭后将隐藏「社区画廊」标签页并禁止访问外部画廊接口，仅使用本地导入与只读目录',
+  'settings.appIconTitle': '应用图标',
+  'settings.appIconDesc':
+    '同步切换管理窗口、系统托盘与 Antigravity 插件页图标（插件页需重载或重新打开生效）',
+  'settings.appIcon.hugFloat': '零重力抱拱门',
+  'settings.appIcon.peekArch': '拱门探头',
+  'settings.appIcon.cosmicSquircle': '深空星夜徽章',
+  'settings.appIcon.classicSvg': '经典 SVG',
+  'settings.iconAttribution':
+    'Gemini 娘形象设定来自 B 站 @ZipZipPipe ，相关图片资源遵循 CC BY-NC-SA 4.0 协议',
   'settings.gallerySourceTitle': '默认社区画廊数据源',
   'settings.gallerySourceDesc':
     '支持切换 codexpet.top（awesome-codex-pet 精选库）或 codex-pets.net（社区公开接口）',
@@ -369,6 +378,15 @@ const ZH_TW: Record<MessageKey, string> = {
   'settings.galleryEnabledTitle': '啟用社群畫廊（線上資料來源）',
   'settings.galleryEnabledDesc':
     '關閉後將隱藏「社群畫廊」分頁並停用外部畫廊連線，僅使用本機匯入與唯讀目錄',
+  'settings.appIconTitle': '應用程式圖示',
+  'settings.appIconDesc':
+    '同步切換管理視窗、系統匣與 Antigravity 外掛頁圖示（外掛頁需重載或重新開啟生效）',
+  'settings.appIcon.hugFloat': '零重力抱拱門',
+  'settings.appIcon.peekArch': '拱門探頭',
+  'settings.appIcon.cosmicSquircle': '深空星夜徽章',
+  'settings.appIcon.classicSvg': '經典 SVG',
+  'settings.iconAttribution':
+    'Gemini 娘形象設定來自 B 站 @ZipZipPipe ，相關圖片資源遵循 CC BY-NC-SA 4.0 協議',
   'settings.gallerySourceTitle': '預設社群畫廊資料來源',
   'settings.gallerySourceDesc':
     '支援切換 codexpet.top（awesome-codex-pet 精選庫）或 codex-pets.net（社群公開 API）',
@@ -578,6 +596,15 @@ const EN: Record<MessageKey, string> = {
   'settings.galleryEnabledTitle': 'Enable Community Gallery (online sources)',
   'settings.galleryEnabledDesc':
     'Turn off to hide the Community Gallery tab and block all online gallery requests',
+  'settings.appIconTitle': 'App Icon',
+  'settings.appIconDesc':
+    'Syncs across the Manager window, system tray, and Antigravity Plugins page (reload plugin to refresh the Plugins page)',
+  'settings.appIcon.hugFloat': 'Zero-G Hug',
+  'settings.appIcon.peekArch': 'Arch Peek',
+  'settings.appIcon.cosmicSquircle': 'Cosmic Badge',
+  'settings.appIcon.classicSvg': 'Classic SVG',
+  'settings.iconAttribution':
+    'Gemini-chan character design by Bilibili @ZipZipPipe; related image assets are licensed under CC BY-NC-SA 4.0',
   'settings.gallerySourceTitle': 'Default Community Gallery Source',
   'settings.gallerySourceDesc':
     'Switch between codexpet.top (awesome-codex-pet) and codex-pets.net public API',
@@ -787,6 +814,15 @@ const JA: Record<MessageKey, string> = {
   'settings.galleryEnabledTitle': 'コミュニティギャラリーを有効化（オンライン取得）',
   'settings.galleryEnabledDesc':
     'オフにすると「コミュニティ」タブを非表示にし、外部ギャラリー API への通信をすべて停止します',
+  'settings.appIconTitle': 'アプリアイコン',
+  'settings.appIconDesc':
+    '管理ウィンドウ・システムトレイ・Antigravity プラグイン画面のアイコンを同期切替（プラグイン画面は再読込で反映）',
+  'settings.appIcon.hugFloat': 'ハグ・アーチ',
+  'settings.appIcon.peekArch': 'ひょっこりアーチ',
+  'settings.appIcon.cosmicSquircle': '星空バッジ',
+  'settings.appIcon.classicSvg': 'クラシック SVG',
+  'settings.iconAttribution':
+    'Gemini 娘キャラクター設定：Bilibili @ZipZipPipe ／関連画像リソースは CC BY-NC-SA 4.0 ライセンスに従います',
   'settings.gallerySourceTitle': '既定のコミュニティギャラリーソース',
   'settings.gallerySourceDesc':
     'codexpet.top（awesome-codex-pet）または codex-pets.net の公開 API を切り替えられます',

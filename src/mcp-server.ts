@@ -290,8 +290,9 @@ async function main(): Promise<void> {
 
   server.tool(
     'update_pet_settings',
-    'Update desktop pet display preferences (language, scale, opacity, alwaysOnTop, lockPosition, showTrayIcon, showBubble, autoHideDoneBubble, dismissDoneOnHostFocus, cursorLook, dshRandomAnimations, bubbleDurationMs, galleryEnabled, gallerySource, gallerySort).',
+    'Update desktop pet display preferences (appIcon, language, scale, opacity, alwaysOnTop, lockPosition, showTrayIcon, showBubble, autoHideDoneBubble, dismissDoneOnHostFocus, cursorLook, dshRandomAnimations, bubbleDurationMs, galleryEnabled, gallerySource, gallerySort).',
     {
+      appIcon: z.enum(['hug-float', 'peek-arch', 'cosmic-squircle', 'classic-svg']).optional(),
       language: z.enum(['auto', 'zh-CN', 'zh-TW', 'en', 'ja']).optional(),
       scale: z.number().min(0.5).max(2.0).optional(),
       opacity: z.number().min(0.3).max(1.0).optional(),

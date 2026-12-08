@@ -1,7 +1,9 @@
 import './bridge-types.ts';
+import { getAppIconMeta, isAppIconId } from '../core/app-icons.ts';
 import { isAppLanguage, resolveLocale, t, type MessageKey } from '../core/i18n.ts';
 import type {
   AppConfig,
+  AppIconId,
   AppLanguage,
   DaemonSnapshot,
   GalleryEntry,
@@ -33,6 +35,9 @@ const gallerySourceNoteEl = document.getElementById('gallery-source-note') as HT
 const galleryGridEl = document.getElementById('gallery-grid') as HTMLElement;
 const galleryStatusEl = document.getElementById('gallery-status') as HTMLElement;
 
+const brandLogoEl = document.getElementById('brand-logo') as HTMLImageElement | null;
+const appFaviconEl = document.getElementById('app-favicon') as HTMLLinkElement | null;
+const cfgAppIconEl = document.getElementById('cfg-app-icon') as HTMLElement;
 const cfgLanguageEl = document.getElementById('cfg-language') as HTMLSelectElement;
 const cfgScaleEl = document.getElementById('cfg-scale') as HTMLInputElement;
 const valScaleEl = document.getElementById('val-scale') as HTMLElement;
@@ -271,8 +276,25 @@ function syncRangeVisual(el: HTMLInputElement, valueText: string): void {
   el.setAttribute('aria-valuetext', valueText);
 }
 
+function applyAppIconChrome(iconId: AppIconId): void {
+  const meta = getAppIconMeta(iconId);
+  if (brandLogoEl && brandLogoEl.getAttribute('src') !== meta.rendererSrc) {
+    brandLogoEl.src = meta.rendererSrc;
+  }
+  if (appFaviconEl) {
+    appFaviconEl.type = meta.mimeType;
+    if (appFaviconEl.getAttribute('href') !== meta.rendererSrc) {
+      appFaviconEl.href = meta.rendererSrc;
+    }
+  }
+  for (const input of cfgAppIconEl.querySelectorAll<HTMLInputElement>('input[name="appIcon"]')) {
+    input.checked = input.value === meta.id;
+  }
+}
+
 function renderSettings(snap: DaemonSnapshot): void {
   const c = snap.config;
+  applyAppIconChrome(c.appIcon);
   cfgLanguageEl.value = c.language ?? 'auto';
   const scaleText = `${Math.round(c.scale * 100)}%`;
   cfgScaleEl.value = String(c.scale);
@@ -458,9 +480,7 @@ async function loadGallery(query: string): Promise<void> {
   const source = (gallerySourceEl.value ||
     snapshot?.config.gallerySource ||
     'codexpet') as GallerySourceId;
-  const sort = (gallerySortEl.value ||
-    snapshot?.config.gallerySort ||
-    'popular') as GallerySortMode;
+  const sort = (gallerySortEl.value || snapshot?.config.gallerySort || 'newest') as GallerySortMode;
 
   try {
     const params = new URLSearchParams({ q: query, source, sort });
@@ -660,9 +680,9 @@ gallerySourceEl.addEventListener('change', () => {
 });
 gallerySortEl.addEventListener('change', () => {
   const nextSort: GallerySortMode =
-    gallerySortEl.value === 'newest' || gallerySortEl.value === 'name'
+    gallerySortEl.value === 'popular' || gallerySortEl.value === 'name'
       ? gallerySortEl.value
-      : 'popular';
+      : 'newest';
   void patchConfig({ gallerySort: nextSort });
   void loadGallery(gallerySearchEl.value);
 });
@@ -683,6 +703,12 @@ deleteDialog.addEventListener('close', async () => {
 });
 
 // Settings inputs
+cfgAppIconEl.addEventListener('change', (e) => {
+  const target = e.target as HTMLInputElement | null;
+  if (!target || target.name !== 'appIcon' || !isAppIconId(target.value)) return;
+  applyAppIconChrome(target.value);
+  void patchConfig({ appIcon: target.value });
+});
 cfgLanguageEl.addEventListener('change', () => {
   const nextLang: AppLanguage = isAppLanguage(cfgLanguageEl.value) ? cfgLanguageEl.value : 'auto';
   void patchConfig({ language: nextLang });

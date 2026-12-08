@@ -16,10 +16,11 @@ import {
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { getAppIconMeta } from '../core/app-icons.ts';
 import { resolveLocale, t } from '../core/i18n.ts';
 import { appendLog } from '../core/logger.ts';
 import { buildElectronProxyConfig } from '../core/proxy-fetch.ts';
-import type { DaemonSnapshot, Locale } from '../core/types.ts';
+import type { AppIconId, DaemonSnapshot, Locale } from '../core/types.ts';
 import {
   focusAntigravityWindow,
   startHostForegroundWatcher,
@@ -762,10 +763,14 @@ function syncHostFocusWatcher(snap: DaemonSnapshot | null): void {
 function applySnapshotToWindows(snap: DaemonSnapshot): void {
   const prevScale = latestSnapshot?.config.scale;
   const prevAlwaysOnTop = latestSnapshot?.config.alwaysOnTop;
+  const prevAppIcon = latestSnapshot?.config.appIcon;
   const prevIsDsh = isActiveDshPet(latestSnapshot);
   const prevHasPet = hasInstalledPet(latestSnapshot);
   latestSnapshot = snap;
   syncTrayIcon(snap.config.showTrayIcon ?? true);
+  if (prevAppIcon !== undefined && prevAppIcon !== snap.config.appIcon) {
+    applyAppIconToChrome(snap.config.appIcon);
+  }
   syncHostFocusWatcher(snap);
   if (managerWin && !managerWin.isDestroyed()) {
     managerWin.setTitle(t(getCurrentLocale(), 'app.managerTitle'));
@@ -1066,8 +1071,14 @@ function createBubbleWindow(initial: DaemonSnapshot | null): void {
   }
 }
 
-function loadAppIcon(size?: number): NativeImage {
+function loadAppIcon(
+  size?: number,
+  iconId: AppIconId | undefined = latestSnapshot?.config.appIcon,
+): NativeImage {
+  const meta = getAppIconMeta(iconId);
   const candidates = [
+    join(PLUGIN_ROOT, meta.windowIconRel),
+    join(PLUGIN_ROOT, meta.trayIconRel),
     join(PLUGIN_ROOT, 'assets', 'icon.png'),
     join(PLUGIN_ROOT, 'assets', 'tray-icon.png'),
     join(PLUGIN_ROOT, 'assets', 'logo.svg'),
@@ -1080,6 +1091,41 @@ function loadAppIcon(size?: number): NativeImage {
     }
   }
   return nativeImage.createEmpty();
+}
+
+function loadTrayIconImage(
+  iconId: AppIconId | undefined = latestSnapshot?.config.appIcon,
+): NativeImage {
+  const meta = getAppIconMeta(iconId);
+  const trayPath = join(PLUGIN_ROOT, meta.trayIconRel);
+  let icon = existsSync(trayPath) ? nativeImage.createFromPath(trayPath) : loadAppIcon(32, iconId);
+  if (icon.isEmpty()) {
+    icon = loadAppIcon(32, iconId);
+  }
+  if (!icon.isEmpty() && process.platform === 'darwin') {
+    icon = icon.resize({ width: 18, height: 18, quality: 'best' });
+  }
+  return icon;
+}
+
+function applyAppIconToChrome(iconId: AppIconId): void {
+  if (tray && !tray.isDestroyed()) {
+    const trayImg = loadTrayIconImage(iconId);
+    if (!trayImg.isEmpty()) {
+      tray.setImage(trayImg);
+    }
+  }
+  if (process.platform !== 'darwin') {
+    const winImg = loadAppIcon(undefined, iconId);
+    if (!winImg.isEmpty()) {
+      if (managerWin && !managerWin.isDestroyed()) {
+        managerWin.setIcon(winImg);
+      }
+      if (petWin && !petWin.isDestroyed()) {
+        petWin.setIcon(winImg);
+      }
+    }
+  }
 }
 
 function openManagerWindow(): void {
@@ -1145,11 +1191,7 @@ function openManagerWindow(): void {
 }
 
 function createTrayIcon(): void {
-  const trayPath = join(PLUGIN_ROOT, 'assets', 'tray-icon.png');
-  let icon = existsSync(trayPath) ? nativeImage.createFromPath(trayPath) : loadAppIcon(32);
-  if (!icon.isEmpty() && process.platform === 'darwin') {
-    icon = icon.resize({ width: 18, height: 18, quality: 'best' });
-  }
+  const icon = loadTrayIconImage();
   tray = new Tray(icon);
   tray.setToolTip('Agy Pet');
   refreshTrayMenu();

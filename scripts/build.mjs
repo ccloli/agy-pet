@@ -92,10 +92,14 @@ await build({
   outdir: resolve(DIST, 'renderer'),
 });
 
-// Copy static HTML, CSS & brand icon for renderer windows
+// Copy static HTML, CSS & brand icons for renderer windows
 for (const file of ['pet.html', 'bubble.html', 'pet.css', 'manager.html', 'manager.css']) {
   cpSync(resolve(ROOT, 'src/renderer', file), resolve(DIST, 'renderer', file));
 }
 cpSync(resolve(ROOT, 'assets/logo.svg'), resolve(DIST, 'renderer/logo.svg'));
+cpSync(resolve(ROOT, 'assets/icons'), resolve(DIST, 'renderer/icons'), {
+  recursive: true,
+  force: true,
+});
 
 console.log('Build complete -> dist/');

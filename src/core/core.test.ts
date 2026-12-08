@@ -666,32 +666,36 @@ test('parseHostFocusLine decodes ASCII and Unicode JSON lines safely', () => {
   assert.equal(parseHostFocusLine('{"focused":"yes"}'), null);
 });
 
-test('config defaults and persists dismissDoneOnHostFocus, gallery settings, and bubblePlacement', () => {
+test('config defaults and persists dismissDoneOnHostFocus, appIcon, gallery settings, and position', () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-focus-cfg-'));
   try {
     const initial = loadConfig(sandbox);
     assert.equal(initial.dismissDoneOnHostFocus, true);
+    assert.equal(initial.appIcon, 'hug-float');
     assert.equal(initial.galleryEnabled, true);
     assert.equal(initial.gallerySource, 'codexpet');
-    assert.equal(initial.gallerySort, 'popular');
+    assert.equal(initial.gallerySort, 'newest');
 
     const updated = saveConfig(sandbox, {
       dismissDoneOnHostFocus: false,
+      appIcon: 'cosmic-squircle',
       galleryEnabled: false,
       gallerySource: 'codex-pets',
-      gallerySort: 'newest',
+      gallerySort: 'popular',
       position: { x: 100, y: 0, petOffsetX: -12, bubblePlacement: 'bottom' },
     });
     assert.equal(updated.dismissDoneOnHostFocus, false);
+    assert.equal(updated.appIcon, 'cosmic-squircle');
     assert.equal(updated.galleryEnabled, false);
     assert.equal(updated.gallerySource, 'codex-pets');
-    assert.equal(updated.gallerySort, 'newest');
+    assert.equal(updated.gallerySort, 'popular');
     assert.equal(updated.position?.bubblePlacement, 'bottom');
 
     const reloaded = loadConfig(sandbox);
+    assert.equal(reloaded.appIcon, 'cosmic-squircle');
     assert.equal(reloaded.galleryEnabled, false);
     assert.equal(reloaded.gallerySource, 'codex-pets');
-    assert.equal(reloaded.gallerySort, 'newest');
+    assert.equal(reloaded.gallerySort, 'popular');
     assert.equal(reloaded.position?.bubblePlacement, 'bottom');
 
     const centered = saveConfig(sandbox, {

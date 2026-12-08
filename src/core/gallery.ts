@@ -421,7 +421,7 @@ export async function fetchGalleryIndex(
   installedPets: PetRecord[],
   query = '',
   fetchImpl: typeof fetch = (input, init) => proxyAwareFetch(input, init),
-  sort: GallerySortMode = 'popular',
+  sort: GallerySortMode = 'newest',
 ): Promise<GalleryEntry[]> {
   const result = await fetchAwesomeCodexCatalog(indexUrl, installedPets, query, sort, fetchImpl);
   return result.items;

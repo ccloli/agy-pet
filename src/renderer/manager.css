@@ -155,6 +155,9 @@ code {
 .card-actions,
 .card-head,
 .setting-row,
+.setting-block,
+.icon-picker,
+.icon-option,
 .setting-toggle,
 .setting-toggle code,
 .setting-select,
@@ -172,6 +175,7 @@ dialog h1,
 .pet-name,
 .pet-desc,
 .card-note,
+.icon-attribution,
 .empty-state p,
 .hint-line,
 #confirm-delete-desc,
@@ -580,10 +584,106 @@ dialog h1,
 }
 
 .setting-row + .setting-row,
+.setting-row + .setting-block,
+.setting-block + .setting-row,
 .setting-toggle + .setting-toggle {
   border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+}
+
+.setting-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px;
+  border-radius: 9px;
+}
+
+.icon-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.icon-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 8px 9px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-alt) 42%, var(--surface));
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.12s ease;
+}
+
+.icon-option input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.icon-option img {
+  display: block;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  transition: transform 0.14s ease;
+}
+
+.icon-option-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.25;
+}
+
+.icon-option:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.icon-option:hover img {
+  transform: scale(1.05);
+}
+
+.icon-option:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.icon-option:has(input:checked) .icon-option-label {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.icon-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.icon-attribution {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+@media (max-width: 560px) {
+  .icon-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .setting-toggle {

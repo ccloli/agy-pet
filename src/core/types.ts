@@ -64,6 +64,8 @@ export interface PetRecord {
   dsh?: DshPetMeta;
 }
 
+export type AppIconId = 'hug-float' | 'peek-arch' | 'cosmic-squircle' | 'classic-svg';
+
 export type GallerySourceId = 'codexpet' | 'codex-pets';
 export type GallerySortMode = 'popular' | 'newest' | 'name';
 
@@ -77,6 +79,7 @@ export interface WindowPosition {
 
 export interface AppConfig {
   activePetId: string;
+  appIcon: AppIconId;
   language: AppLanguage;
   scale: number;
   opacity: number;

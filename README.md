@@ -74,4 +74,5 @@ npm run dev:pet
 ## 许可与致谢
 
 - 本项目代码采用 **MIT License**（见 [LICENSE](./LICENSE)）。
-- 兼容 [Codex Pets](https://github.com/legeling/awesome-codex-pet) 资源包格式，以及 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的透明视频素材包结构（第三方角色素材版权归原作者所有，本仓库不包含第三方角色资源）。
+- 内置的 Gemini 娘主题应用图标（`assets/icons/*.png`）：**Gemini 娘形象设定来自 B 站 @ZipZipPipe ，相关图片资源遵循 CC BY-NC-SA 4.0 协议**。
+- 兼容 [Codex Pets](https://github.com/legeling/awesome-codex-pet) 资源包格式，以及 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的透明视频素材包结构（第三方宠物角色素材包版权归原作者所有，本仓库不包含第三方宠物资源包）。

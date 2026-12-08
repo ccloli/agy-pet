@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DEFAULT_APP_ICON, isAppIconId } from './app-icons.ts';
 import { isAppLanguage } from './i18n.ts';
 import { parseJsonc } from './jsonc.ts';
 import { writePrivateJson } from './paths.ts';
@@ -13,6 +14,7 @@ export const DEFAULT_GALLERY_INDEX_URL =
 
 export const DEFAULT_CONFIG: AppConfig = {
   activePetId: '',
+  appIcon: DEFAULT_APP_ICON,
   language: 'auto',
   scale: 1,
   opacity: 1,
@@ -32,7 +34,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   customDshPaths: [],
   galleryEnabled: true,
   gallerySource: 'codexpet',
-  gallerySort: 'popular',
+  gallerySort: 'newest',
   galleryIndexUrl: DEFAULT_GALLERY_INDEX_URL,
 };
 
@@ -108,6 +110,7 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
       typeof input.activePetId === 'string' && input.activePetId.trim() !== ''
         ? input.activePetId.trim()
         : base.activePetId,
+    appIcon: isAppIconId(input.appIcon) ? input.appIcon : base.appIcon,
     language: isAppLanguage(input.language) ? input.language : base.language,
     scale,
     opacity,

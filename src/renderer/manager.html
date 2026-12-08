@@ -8,14 +8,22 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' http://127.0.0.1:* https: data: blob:; media-src 'self' http://127.0.0.1:* blob:; connect-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'none';"
     />
-    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <link id="app-favicon" rel="icon" type="image/png" href="./icons/hug-float.png" />
     <title>Agy Pet — 宠物管理与设置</title>
     <link rel="stylesheet" href="./manager.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <img class="brand-logo" src="./logo.svg" width="28" height="28" alt="" draggable="false" />
+        <img
+          class="brand-logo"
+          id="brand-logo"
+          src="./icons/hug-float.png"
+          width="28"
+          height="28"
+          alt=""
+          draggable="false"
+        />
         <div class="brand-copy">
           <h1>Agy Pet</h1>
           <span class="brand-sub" data-i18n="app.brandSub">桌面悬浮伴侣</span>
@@ -130,8 +138,8 @@
             data-i18n-aria="gallery.sortAria"
             aria-label="选择社区画廊排序方式"
           >
-            <option value="popular" data-i18n="gallery.sortPopular">按热度排序</option>
             <option value="newest" data-i18n="gallery.sortNewest">按最新排序</option>
+            <option value="popular" data-i18n="gallery.sortPopular">按热度排序</option>
             <option value="name" data-i18n="gallery.sortName">按名称 A-Z</option>
           </select>
           <button
@@ -174,6 +182,73 @@
                 <option value="ja">日本語</option>
               </select>
             </label>
+
+            <div class="setting-block">
+              <div class="setting-text">
+                <span class="setting-title" id="label-app-icon" data-i18n="settings.appIconTitle">
+                  应用图标
+                </span>
+                <span class="setting-desc" data-i18n="settings.appIconDesc">
+                  同步切换管理窗口、系统托盘与 Antigravity 插件页图标（插件页需重载或重新打开生效）
+                </span>
+              </div>
+              <div
+                class="icon-picker"
+                id="cfg-app-icon"
+                role="radiogroup"
+                aria-labelledby="label-app-icon"
+              >
+                <label class="icon-option">
+                  <input type="radio" name="appIcon" value="hug-float" checked />
+                  <img
+                    src="./icons/hug-float.png"
+                    width="44"
+                    height="44"
+                    alt=""
+                    draggable="false"
+                  />
+                  <span class="icon-option-label" data-i18n="settings.appIcon.hugFloat">
+                    零重力抱拱门
+                  </span>
+                </label>
+                <label class="icon-option">
+                  <input type="radio" name="appIcon" value="peek-arch" />
+                  <img
+                    src="./icons/peek-arch.png"
+                    width="44"
+                    height="44"
+                    alt=""
+                    draggable="false"
+                  />
+                  <span class="icon-option-label" data-i18n="settings.appIcon.peekArch">
+                    拱门探头
+                  </span>
+                </label>
+                <label class="icon-option">
+                  <input type="radio" name="appIcon" value="cosmic-squircle" />
+                  <img
+                    src="./icons/cosmic-squircle.png"
+                    width="44"
+                    height="44"
+                    alt=""
+                    draggable="false"
+                  />
+                  <span class="icon-option-label" data-i18n="settings.appIcon.cosmicSquircle">
+                    深空星夜徽章
+                  </span>
+                </label>
+                <label class="icon-option">
+                  <input type="radio" name="appIcon" value="classic-svg" />
+                  <img src="./logo.svg" width="44" height="44" alt="" draggable="false" />
+                  <span class="icon-option-label" data-i18n="settings.appIcon.classicSvg">
+                    经典 SVG
+                  </span>
+                </label>
+              </div>
+              <p class="icon-attribution" data-i18n="settings.iconAttribution">
+                Gemini 娘形象设定来自 B 站 @ZipZipPipe ，相关图片资源遵循 CC BY-NC-SA 4.0 协议
+              </p>
+            </div>
 
             <label class="setting-row" for="cfg-scale">
               <span class="setting-text">

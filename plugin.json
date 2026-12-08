@@ -4,7 +4,7 @@
   "displayName": "Agy Pet",
   "version": "0.1.0",
   "description": "Lightweight floating desktop companion reacting to agent states, supporting Codex Pets and dsh-pet asset packs with built-in pet management.",
-  "logo": "assets/logo.svg",
+  "logo": "assets/icons/hug-float.png",
   "suggestedPrompts": [
     "/pet 打开宠物管理窗口并查看当前可用的宠物",
     "/pet 搜索社区 Codex 宠物画廊并帮我安装一只宠物",

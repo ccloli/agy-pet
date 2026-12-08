@@ -1,7 +1,16 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, statSync, unlinkSync } from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, resolve } from 'node:path';
+import { getAppIconMeta } from '../core/app-icons.ts';
 import { loadConfig, saveConfig } from '../core/config.ts';
 import { fetchGalleryCatalog, installGalleryPet } from '../core/gallery.ts';
 import { resolveLocale, t } from '../core/i18n.ts';
@@ -22,6 +31,7 @@ import {
 import { SessionStateStore } from '../core/state-machine.ts';
 import type {
   AppConfig,
+  AppIconId,
   DaemonSnapshot,
   GalleryEntry,
   GallerySortMode,
@@ -64,7 +74,52 @@ const ALLOWED_UI_FILES = new Set([
   'manager.js',
   'manager.js.map',
   'logo.svg',
+  'icons/hug-float.png',
+  'icons/peek-arch.png',
+  'icons/cosmic-squircle.png',
 ]);
+
+/**
+ * Keeps the installed plugin's `plugin.json` `logo` field synced with the user's chosen app icon
+ * so Antigravity's Plugins Manager reflects the same icon. Skips git working trees so local dev
+ * never dirties tracked repository files.
+ */
+export function syncPluginManifestLogo(pluginRoot: string, iconId: AppIconId): boolean {
+  if (!pluginRoot || existsSync(resolve(pluginRoot, '.git'))) {
+    return false;
+  }
+  const manifestPath = resolve(pluginRoot, 'plugin.json');
+  if (!existsSync(manifestPath)) {
+    return false;
+  }
+  const meta = getAppIconMeta(iconId);
+  const logoAbs = resolve(pluginRoot, meta.pluginLogoRel);
+  if (!existsSync(logoAbs)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    if (parsed.logo === meta.pluginLogoRel) {
+      return false;
+    }
+    parsed.logo = meta.pluginLogoRel;
+    const tmpPath = `${manifestPath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+    try {
+      renameSync(tmpPath, manifestPath);
+    } catch (err) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore temp cleanup error
+      }
+      throw err;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
   const payload = JSON.stringify(data);
@@ -167,6 +222,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
   const tokenBuf = Buffer.from(token);
 
   let config: AppConfig = loadConfig(options.dataDir);
+  syncPluginManifestLogo(options.pluginRoot, config.appIcon);
   const currentLocale = () => resolveLocale(config.language);
   const store = new SessionStateStore({
     bubbleDurationMs: config.bubbleDurationMs,
@@ -497,11 +553,15 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 
       if (pathname === '/api/config' && method === 'PATCH') {
         const patch = await readJsonBody<Partial<AppConfig>>(req);
+        const prevAppIcon = config.appIcon;
         const discoveryChanged =
           patch.discoverCodexDir !== undefined ||
           patch.discoverDshDir !== undefined ||
           patch.customDshPaths !== undefined;
         config = saveConfig(options.dataDir, patch);
+        if (config.appIcon !== prevAppIcon) {
+          syncPluginManifestLogo(options.pluginRoot, config.appIcon);
+        }
         store.setBubbleDurationMs(config.bubbleDurationMs);
         store.setAutoHideDoneBubble(config.autoHideDoneBubble);
         store.setLocale(currentLocale());
