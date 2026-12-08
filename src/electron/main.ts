@@ -1118,7 +1118,11 @@ function registerIpcHandlers(): void {
     applyIgnoreMouse(Boolean(ignore));
   });
 
-  ipcMain.handle('agy:focus-host', async () => focusAntigravityWindow());
+  ipcMain.handle('agy:focus-host', async () => {
+    const res = await focusAntigravityWindow();
+    appendLog('electron', res.ok ? 'INFO' : 'WARN', `focusHost: ok=${res.ok} (${res.message})`);
+    return res;
+  });
 
   ipcMain.on('agy:open-manager', () => {
     openManagerWindow();

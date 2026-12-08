@@ -230,6 +230,12 @@ function isVideoOpaqueAt(clientX: number, clientY: number): boolean {
 
 function isPointInteractive(clientX: number, clientY: number): boolean {
   if (isPointerDown) return true;
+  if (
+    performance.now() < clickHoldUntil &&
+    pointInRect(clientX, clientY, stageEl.getBoundingClientRect(), 4)
+  ) {
+    return true;
+  }
   if (!bubbleStackEl.hidden) {
     for (const refs of bubbleCards.values()) {
       if (pointInRect(clientX, clientY, refs.detailsEl.getBoundingClientRect(), 2)) {
@@ -1206,19 +1212,43 @@ function connectSse(): void {
 }
 
 // Drag & click handling on pet stage
+const DOUBLE_TAP_WINDOW_MS = 400;
+const DOUBLE_TAP_MAX_DIST_PX = 14;
 let dragStartX = 0;
 let dragStartY = 0;
 let lastScreenX = 0;
 let lastScreenY = 0;
 let isPointerDown = false;
+let activePointerId: number | null = null;
 let didDrag = false;
 let dragDirection: 'left' | 'right' | null = null;
 let dragAccumDx = 0;
 let lastDragMoveTs = 0;
+let clickHoldUntil = 0;
+let lastTapTs = 0;
+let lastTapScreenX = 0;
+let lastTapScreenY = 0;
+let lastDoubleClickTs = 0;
+
+function triggerStageDoubleClick(): void {
+  const now = performance.now();
+  if (now - lastDoubleClickTs < DOUBLE_TAP_WINDOW_MS) return;
+  lastDoubleClickTs = now;
+  lastTapTs = 0;
+  clickHoldUntil = 0;
+  if (!currentPet) {
+    window.agyPetBridge.openManager();
+    return;
+  }
+  focusAntigravityHost();
+}
 
 stageEl.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
+  lastMouseClientX = e.clientX;
+  lastMouseClientY = e.clientY;
   isPointerDown = true;
+  activePointerId = e.pointerId;
   didDrag = false;
   dragDirection = null;
   dragAccumDx = 0;
@@ -1227,18 +1257,25 @@ stageEl.addEventListener('pointerdown', (e) => {
   dragStartY = e.screenY;
   lastScreenX = e.screenX;
   lastScreenY = e.screenY;
-  stageEl.setPointerCapture(e.pointerId);
-  if (!snapshot?.config.lockPosition) {
-    window.agyPetBridge.startPetDrag();
-  }
+  setMouseIgnore(false);
 });
 
 stageEl.addEventListener('pointermove', (e) => {
   if (!isPointerDown) return;
   if (snapshot?.config.lockPosition) return;
   const totalDist = Math.hypot(e.screenX - dragStartX, e.screenY - dragStartY);
-  if (!didDrag && totalDist < 5) return;
-  didDrag = true;
+  if (!didDrag) {
+    if (totalDist < 5) return;
+    didDrag = true;
+    lastTapTs = 0;
+    clickHoldUntil = 0;
+    try {
+      stageEl.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if pointer is no longer active
+    }
+    window.agyPetBridge.startPetDrag();
+  }
   stageEl.classList.add('dragging');
   if (currentPet?.dsh && !dshDragActive && currentPet.dsh.drag.length > 0) {
     dshDragActive = true;
@@ -1283,6 +1320,16 @@ stageEl.addEventListener('pointermove', (e) => {
 const finishDrag = (): void => {
   if (!isPointerDown) return;
   isPointerDown = false;
+  if (activePointerId !== null) {
+    try {
+      if (stageEl.hasPointerCapture(activePointerId)) {
+        stageEl.releasePointerCapture(activePointerId);
+      }
+    } catch {
+      // ignore release race
+    }
+    activePointerId = null;
+  }
   dragDirection = null;
   dragAccumDx = 0;
   lastDragMoveTs = 0;
@@ -1301,8 +1348,15 @@ const finishDrag = (): void => {
   refreshMousePassThrough();
 };
 
-stageEl.addEventListener('pointerup', () => {
+stageEl.addEventListener('pointerup', (e) => {
+  if (e.button !== 0) return;
+  lastMouseClientX = e.clientX;
+  lastMouseClientY = e.clientY;
   const wasDrag = didDrag;
+  if (!wasDrag) {
+    // Keep pet clickable across double-click window even if a click animation shifts silhouette pixels
+    clickHoldUntil = performance.now() + DOUBLE_TAP_WINDOW_MS + 60;
+  }
   finishDrag();
   if (wasDrag) return;
 
@@ -1311,9 +1365,24 @@ stageEl.addEventListener('pointerup', () => {
     return;
   }
 
+  const now = performance.now();
+  const isDoubleTap =
+    lastTapTs > 0 &&
+    now - lastTapTs <= DOUBLE_TAP_WINDOW_MS &&
+    Math.hypot(e.screenX - lastTapScreenX, e.screenY - lastTapScreenY) <= DOUBLE_TAP_MAX_DIST_PX;
+
+  if (isDoubleTap) {
+    triggerStageDoubleClick();
+    return;
+  }
+
+  lastTapTs = now;
+  lastTapScreenX = e.screenX;
+  lastTapScreenY = e.screenY;
+
   // Friendly click reaction
   if (currentPet.codex) {
-    clickWaveUntil = performance.now() + 1400;
+    clickWaveUntil = now + 1400;
   } else if (currentPet.dsh && currentPet.dsh.clicks.length > 0) {
     const clip = pickDshAnimFromPool(
       currentPet.dsh.clicks,
@@ -1325,13 +1394,11 @@ stageEl.addEventListener('pointerup', () => {
 });
 
 stageEl.addEventListener('pointercancel', finishDrag);
+window.addEventListener('pointerup', finishDrag);
+window.addEventListener('blur', finishDrag);
 
 stageEl.addEventListener('dblclick', () => {
-  if (!currentPet) {
-    window.agyPetBridge.openManager();
-    return;
-  }
-  focusAntigravityHost();
+  triggerStageDoubleClick();
 });
 
 window.addEventListener(

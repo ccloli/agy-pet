@@ -49,8 +49,10 @@ public static class AgyWinFocusHelper {
   private const uint SWP_SHOWWINDOW = 0x0040;
 
   public static IntPtr FindWindowForPids(HashSet<uint> targetPids, out bool wasHidden) {
-    IntPtr bestVisible = IntPtr.Zero;
-    long bestVisibleArea = -1;
+    IntPtr bestTitledVisible = IntPtr.Zero;
+    long bestTitledArea = -1;
+    IntPtr bestUntitledVisible = IntPtr.Zero;
+    long bestUntitledArea = -1;
     IntPtr bestHidden = IntPtr.Zero;
     wasHidden = false;
 
@@ -72,10 +74,15 @@ public static class AgyWinFocusHelper {
         if (GetWindowRect(hWnd, out r)) {
           area = (long)Math.Max(0, r.Right - r.Left) * Math.Max(0, r.Bottom - r.Top);
         }
-        if (title.Length > 0 || cls.ToString().StartsWith("Chrome_WidgetWin")) {
-          if (area > bestVisibleArea || bestVisible == IntPtr.Zero) {
-            bestVisible = hWnd;
-            bestVisibleArea = area;
+        if (title.Length > 0) {
+          if (area > bestTitledArea || bestTitledVisible == IntPtr.Zero) {
+            bestTitledVisible = hWnd;
+            bestTitledArea = area;
+          }
+        } else if (cls.ToString().StartsWith("Chrome_WidgetWin")) {
+          if (area > bestUntitledArea || bestUntitledVisible == IntPtr.Zero) {
+            bestUntitledVisible = hWnd;
+            bestUntitledArea = area;
           }
         }
       } else if (bestHidden == IntPtr.Zero && cls.ToString() == "Chrome_WidgetWin_1" && title.Length > 0) {
@@ -84,7 +91,8 @@ public static class AgyWinFocusHelper {
       return true;
     }, IntPtr.Zero);
 
-    if (bestVisible != IntPtr.Zero) return bestVisible;
+    if (bestTitledVisible != IntPtr.Zero) return bestTitledVisible;
+    if (bestUntitledVisible != IntPtr.Zero) return bestUntitledVisible;
     if (bestHidden != IntPtr.Zero) {
       wasHidden = true;
       return bestHidden;
