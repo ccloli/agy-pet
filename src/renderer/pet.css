@@ -100,12 +100,12 @@ body {
   flex-direction: column;
   justify-content: flex-end;
   align-items: center;
-  padding: 14px 14px 8px;
+  padding: 24px 24px 26px;
 }
 
 .bubble-shell[data-bubble-placement='bottom'] {
   justify-content: flex-start;
-  padding: 8px 14px 14px;
+  padding: 20px 24px 28px;
 }
 
 .bubble-shell[data-bubble-placement='bottom'] .bubble-stack {
@@ -171,8 +171,8 @@ body {
   border: 1px solid color-mix(in srgb, var(--state-accent) 26%, var(--bubble-border));
   box-shadow:
     inset 0 1px 0 var(--bubble-highlight),
-    0 10px 28px rgba(0, 0, 0, 0.24),
-    0 2px 8px color-mix(in srgb, var(--state-accent) 12%, transparent);
+    0 6px 16px rgba(0, 0, 0, 0.2),
+    0 2px 6px color-mix(in srgb, var(--state-accent) 12%, transparent);
   color: var(--text-primary);
   z-index: 2;
   transition:
@@ -223,9 +223,9 @@ body {
   border-color: color-mix(in srgb, var(--state-done) 62%, var(--bubble-border));
   box-shadow:
     inset 0 1px 0 var(--bubble-highlight),
-    0 10px 28px rgba(0, 0, 0, 0.26),
+    0 6px 16px rgba(0, 0, 0, 0.22),
     0 0 0 1px color-mix(in srgb, var(--state-done) 34%, transparent),
-    0 0 22px color-mix(in srgb, var(--state-done) 36%, transparent);
+    0 0 16px color-mix(in srgb, var(--state-done) 36%, transparent);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -259,23 +259,23 @@ body {
   0% {
     box-shadow:
       inset 0 1px 0 var(--bubble-highlight),
-      0 10px 28px rgba(0, 0, 0, 0.24),
+      0 6px 16px rgba(0, 0, 0, 0.2),
       0 0 0 0 color-mix(in srgb, var(--state-done) 0%, transparent),
       0 0 0 color-mix(in srgb, var(--state-done) 0%, transparent);
   }
   28% {
     box-shadow:
       inset 0 1px 0 var(--bubble-highlight),
-      0 10px 28px rgba(0, 0, 0, 0.28),
+      0 6px 18px rgba(0, 0, 0, 0.24),
       0 0 0 1.5px color-mix(in srgb, var(--state-done) 48%, transparent),
-      0 0 24px color-mix(in srgb, var(--state-done) 42%, transparent);
+      0 0 18px color-mix(in srgb, var(--state-done) 42%, transparent);
   }
   100% {
     box-shadow:
       inset 0 1px 0 var(--bubble-highlight),
-      0 10px 28px rgba(0, 0, 0, 0.24),
+      0 6px 16px rgba(0, 0, 0, 0.2),
       0 0 0 0 color-mix(in srgb, var(--state-done) 0%, transparent),
-      0 2px 8px color-mix(in srgb, var(--state-done) 14%, transparent);
+      0 2px 6px color-mix(in srgb, var(--state-done) 14%, transparent);
   }
 }
 

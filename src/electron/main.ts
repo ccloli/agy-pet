@@ -57,9 +57,10 @@ app.setPath('userData', userDataDir);
 
 const LEGACY_BASE_WIN_W = 300;
 const LEGACY_BASE_WIN_H = 380;
-const BUBBLE_WIN_W = 304;
-const BUBBLE_MIN_H = 120;
-const BUBBLE_MAX_H = 460;
+const BUBBLE_WIN_W = 324;
+const BUBBLE_MIN_H = 140;
+const BUBBLE_MAX_H = 500;
+const BUBBLE_PAD_V = 52;
 
 let petWin: BrowserWindow | null = null;
 let bubbleWin: BrowserWindow | null = null;
@@ -435,23 +436,27 @@ function syncBubbleWindow(options: { delayShow?: boolean; forceLayout?: boolean 
   const bubbleW = BUBBLE_WIN_W;
   const bubbleH = Math.max(
     BUBBLE_MIN_H,
-    Math.min(BUBBLE_MAX_H, Math.ceil(bubbleMetrics.height) + 26),
+    Math.min(BUBBLE_MAX_H, Math.ceil(bubbleMetrics.height) + BUBBLE_PAD_V),
   );
   currentBubbleHeight = bubbleH;
 
   const spaceAbove = cy - topHalfH - wa.y;
   const spaceBelow = wa.y + wa.height - (cy + bottomHalfH);
+  // Visible headroom needed above the pet excludes the transparent bottom shadow bleed (~20px)
+  const neededAbove = Math.max(96, bubbleH - 20);
   const placement: LayoutHint['bubblePlacement'] =
-    spaceAbove >= bubbleH + 4 ? 'top' : spaceBelow > spaceAbove ? 'bottom' : 'top';
+    spaceAbove >= neededAbove ? 'top' : spaceBelow > spaceAbove ? 'bottom' : 'top';
 
   const bubbleX =
     bubbleW >= wa.width
       ? wa.x
       : Math.round(Math.min(Math.max(cx - bubbleW / 2, wa.x), wa.x + wa.width - bubbleW));
+  // Offset by transparent shadow padding (26px bottom in top mode, 20px top in bottom mode)
+  // so the visible bubble card sits ~6px from the pet while its full soft drop-shadow never clips
   const rawBubbleY =
     placement === 'bottom'
-      ? Math.round(cy + bottomHalfH - 4)
-      : Math.round(cy - topHalfH - bubbleH + 4);
+      ? Math.round(cy + bottomHalfH - 14)
+      : Math.round(cy - topHalfH - bubbleH + 20);
   const bubbleY =
     bubbleH >= wa.height
       ? wa.y
