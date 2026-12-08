@@ -30,6 +30,11 @@ import {
   resolvePetAssetFile,
 } from '../core/pet-registry.ts';
 import { SessionStateStore } from '../core/state-machine.ts';
+import {
+  applyReleaseUpdate,
+  checkLatestRelease,
+  readInstalledPluginVersion,
+} from '../core/updater.ts';
 import type {
   AppConfig,
   AppIconId,
@@ -261,6 +266,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 
   const buildSnapshot = (): DaemonSnapshot => ({
     version: snapshotVersion,
+    pluginVersion: readInstalledPluginVersion(options.pluginRoot),
     display: store.getDisplayState(),
     config,
     pets,
@@ -677,6 +683,35 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
           store.markReplied(convId, text);
           broadcastSnapshot();
         }
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/update/check' && method === 'GET') {
+        const result = await checkLatestRelease({
+          pluginRoot: options.pluginRoot,
+          env,
+        });
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (pathname === '/api/update/apply' && method === 'POST') {
+        const body = await readJsonBody<{ assetUrl?: string }>(req);
+        const result = await applyReleaseUpdate({
+          pluginRoot: options.pluginRoot,
+          downloadUrl: typeof body.assetUrl === 'string' ? body.assetUrl : undefined,
+          afterExtract: () => {
+            syncPluginManifestLogo(options.pluginRoot, config.appIcon);
+          },
+        });
+        appendLog(
+          'daemon',
+          'INFO',
+          `Applied plugin update v${result.previousVersion} -> v${result.updatedVersion}`,
+          env,
+        );
+        broadcastSnapshot();
         sendJson(res, 200, result);
         return;
       }

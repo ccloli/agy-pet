@@ -178,6 +178,7 @@ export interface DisplayState {
 
 export interface DaemonSnapshot {
   version: number;
+  pluginVersion?: string;
   display: DisplayState;
   config: AppConfig;
   pets: PetRecord[];

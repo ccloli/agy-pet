@@ -60,6 +60,22 @@ const cfgGalleryEnabledEl = document.getElementById('cfg-gallery-enabled') as HT
 const cfgGallerySourceEl = document.getElementById('cfg-gallery-source') as HTMLSelectElement;
 const customDshListEl = document.getElementById('custom-dsh-list') as HTMLUListElement;
 const replyBridgeStatusEl = document.getElementById('reply-bridge-status') as HTMLElement;
+const updateVersionPillEl = document.getElementById('update-version-pill') as HTMLElement;
+const updateStatusTextEl = document.getElementById('update-status-text') as HTMLElement;
+const btnCheckUpdateEl = document.getElementById('btn-check-update') as HTMLButtonElement;
+const btnApplyUpdateEl = document.getElementById('btn-apply-update') as HTMLButtonElement;
+
+interface UpdateCheckApiResponse {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  canSelfUpdate: boolean;
+  releaseUrl: string;
+  assetName: string;
+  assetUrl: string;
+}
+
+let pendingUpdateAssetUrl = '';
 
 const deleteDialog = document.getElementById('confirm-delete-dialog') as HTMLDialogElement;
 const deleteDescEl = document.getElementById('confirm-delete-desc') as HTMLElement;
@@ -575,6 +591,9 @@ function applySnapshot(next: DaemonSnapshot): void {
   snapshot = next;
   const nextLocale = resolveLocale(next.config.language, navigator.language);
   applyTranslations(nextLocale);
+  if (next.pluginVersion) {
+    updateVersionPillEl.textContent = `v${next.pluginVersion}`;
+  }
   renderMyPets(next);
   renderSettings(next);
   if (galleryLoaded && prevLocale !== nextLocale) {
@@ -791,6 +810,71 @@ document.getElementById('btn-add-dsh-dir')?.addEventListener('click', async () =
   if (existing.includes(picked)) return;
   await patchConfig({ customDshPaths: [...existing, picked] });
   showToast(tr('settings.addedDshDir'));
+});
+
+btnCheckUpdateEl.addEventListener('click', async () => {
+  btnCheckUpdateEl.disabled = true;
+  btnApplyUpdateEl.hidden = true;
+  pendingUpdateAssetUrl = '';
+  btnCheckUpdateEl.textContent = tr('settings.updateChecking');
+  try {
+    const res = await apiFetch<UpdateCheckApiResponse>('/api/update/check');
+    updateVersionPillEl.textContent = `v${res.currentVersion}`;
+    if (res.hasUpdate) {
+      if (res.canSelfUpdate) {
+        pendingUpdateAssetUrl = res.assetUrl;
+        updateStatusTextEl.textContent = tr('settings.updateAvailable', {
+          latest: res.latestVersion,
+          current: res.currentVersion,
+          asset: res.assetName,
+        });
+        btnApplyUpdateEl.hidden = false;
+      } else {
+        updateStatusTextEl.textContent = tr('settings.updateGitRepoHint', {
+          latest: res.latestVersion,
+        });
+      }
+    } else {
+      updateStatusTextEl.textContent = tr('settings.updateUpToDate', {
+        version: res.currentVersion,
+      });
+      showToast(tr('settings.updateUpToDate', { version: res.currentVersion }));
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : tr('settings.updateFailed');
+    updateStatusTextEl.textContent = msg;
+    showToast(msg);
+  } finally {
+    btnCheckUpdateEl.disabled = false;
+    btnCheckUpdateEl.textContent = tr('settings.updateCheck');
+  }
+});
+
+btnApplyUpdateEl.addEventListener('click', async () => {
+  if (!pendingUpdateAssetUrl) return;
+  btnCheckUpdateEl.disabled = true;
+  btnApplyUpdateEl.disabled = true;
+  btnApplyUpdateEl.textContent = tr('settings.updateInstalling');
+  try {
+    const res = await apiFetch<{ updatedVersion: string }>('/api/update/apply', {
+      method: 'POST',
+      body: JSON.stringify({ assetUrl: pendingUpdateAssetUrl }),
+    });
+    pendingUpdateAssetUrl = '';
+    btnApplyUpdateEl.hidden = true;
+    updateVersionPillEl.textContent = `v${res.updatedVersion}`;
+    const doneMsg = tr('settings.updateInstalled', { version: res.updatedVersion });
+    updateStatusTextEl.textContent = doneMsg;
+    showToast(doneMsg);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : tr('settings.updateFailed');
+    updateStatusTextEl.textContent = msg;
+    showToast(msg);
+  } finally {
+    btnCheckUpdateEl.disabled = false;
+    btnApplyUpdateEl.disabled = false;
+    btnApplyUpdateEl.textContent = tr('settings.updateInstall');
+  }
 });
 
 async function boot(): Promise<void> {

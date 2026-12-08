@@ -173,6 +173,17 @@ const ZH_CN = {
   'settings.gallerySourceTitle': '默认社区画廊数据源',
   'settings.gallerySourceDesc':
     '支持切换 codexpet.top（awesome-codex-pet 精选库）或 codex-pets.net（社区公开接口）',
+  'settings.updateHeading': '版本与更新',
+  'settings.updateNote': '从 GitHub Releases（ccloli/agy-pet）拉取最新 agy-pet.zip 更新插件。',
+  'settings.updateCheck': '检查更新',
+  'settings.updateChecking': '检查中…',
+  'settings.updateInstall': '立即更新',
+  'settings.updateInstalling': '下载并更新中…',
+  'settings.updateUpToDate': '当前已是最新版本（v{version}）',
+  'settings.updateAvailable': '发现新版本 v{latest}（当前 v{current}，资源：{asset}）',
+  'settings.updateGitRepoHint': '发现新版本 v{latest}（当前为 Git 开发仓库，请使用 git pull 更新）',
+  'settings.updateInstalled': '已更新至 v{version}，请在 Antigravity 插件管理中重载 Agy Pet 生效',
+  'settings.updateFailed': '检查或安装更新失败',
   'settings.replyChecking': '检测中…',
   'settings.replyConnected': '已连接（气泡可输入回复）',
   'settings.replyDisabled': '未启用',
@@ -390,6 +401,18 @@ const ZH_TW: Record<MessageKey, string> = {
   'settings.gallerySourceTitle': '預設社群畫廊資料來源',
   'settings.gallerySourceDesc':
     '支援切換 codexpet.top（awesome-codex-pet 精選庫）或 codex-pets.net（社群公開 API）',
+  'settings.updateHeading': '版本與更新',
+  'settings.updateNote': '從 GitHub Releases（ccloli/agy-pet）下載最新 agy-pet.zip 更新外掛。',
+  'settings.updateCheck': '檢查更新',
+  'settings.updateChecking': '檢查中…',
+  'settings.updateInstall': '立即更新',
+  'settings.updateInstalling': '下載並更新中…',
+  'settings.updateUpToDate': '目前已是最新版本（v{version}）',
+  'settings.updateAvailable': '發現新版本 v{latest}（目前 v{current}，檔案：{asset}）',
+  'settings.updateGitRepoHint': '發現新版本 v{latest}（目前為 Git 開發倉庫，請使用 git pull 更新）',
+  'settings.updateInstalled':
+    '已更新至 v{version}，請在 Antigravity 外掛管理中重新載入 Agy Pet 生效',
+  'settings.updateFailed': '檢查或安裝更新失敗',
   'settings.replyChecking': '偵測中…',
   'settings.replyConnected': '已連線（氣泡可輸入回覆）',
   'settings.replyDisabled': '未啟用',
@@ -608,6 +631,20 @@ const EN: Record<MessageKey, string> = {
   'settings.gallerySourceTitle': 'Default Community Gallery Source',
   'settings.gallerySourceDesc':
     'Switch between codexpet.top (awesome-codex-pet) and codex-pets.net public API',
+  'settings.updateHeading': 'Version & Updates',
+  'settings.updateNote':
+    'Checks GitHub Releases (ccloli/agy-pet) and downloads the latest agy-pet.zip package.',
+  'settings.updateCheck': 'Check for Updates',
+  'settings.updateChecking': 'Checking…',
+  'settings.updateInstall': 'Install Update',
+  'settings.updateInstalling': 'Downloading & Updating…',
+  'settings.updateUpToDate': 'Up to date (v{version})',
+  'settings.updateAvailable': 'Update available: v{latest} (current v{current}, asset: {asset})',
+  'settings.updateGitRepoHint':
+    'New version v{latest} available (running from a Git checkout — run git pull to update)',
+  'settings.updateInstalled':
+    'Updated to v{version}. Please reload Agy Pet in Antigravity Plugins to apply.',
+  'settings.updateFailed': 'Update check or installation failed',
   'settings.replyChecking': 'Checking…',
   'settings.replyConnected': 'Connected (Reply Enabled)',
   'settings.replyDisabled': 'Not Enabled',
@@ -826,6 +863,21 @@ const JA: Record<MessageKey, string> = {
   'settings.gallerySourceTitle': '既定のコミュニティギャラリーソース',
   'settings.gallerySourceDesc':
     'codexpet.top（awesome-codex-pet）または codex-pets.net の公開 API を切り替えられます',
+  'settings.updateHeading': 'バージョンとアップデート',
+  'settings.updateNote':
+    'GitHub Releases（ccloli/agy-pet）から最新の agy-pet.zip を取得してプラグインを更新します。',
+  'settings.updateCheck': 'アップデートを確認',
+  'settings.updateChecking': '確認中…',
+  'settings.updateInstall': '今すぐ更新',
+  'settings.updateInstalling': 'ダウンロードして更新中…',
+  'settings.updateUpToDate': '最新バージョンです（v{version}）',
+  'settings.updateAvailable':
+    '新しいバージョン v{latest} が利用可能です（現在 v{current} / {asset}）',
+  'settings.updateGitRepoHint':
+    '新しいバージョン v{latest} があります（Git 開発リポジトリのため git pull で更新してください）',
+  'settings.updateInstalled':
+    'v{version} に更新しました。Antigravity のプラグイン一覧から Agy Pet を再読み込みしてください',
+  'settings.updateFailed': 'アップデートの確認または適用に失敗しました',
   'settings.replyChecking': '確認中…',
   'settings.replyConnected': '接続済み（返信可能）',
   'settings.replyDisabled': '未有効',

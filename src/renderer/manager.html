@@ -511,6 +511,35 @@
             </label>
           </div>
         </div>
+
+        <div class="settings-card">
+          <div class="card-head">
+            <h2 data-i18n="settings.updateHeading">版本与更新</h2>
+            <span class="status-pill" id="update-version-pill">v0.1.0</span>
+          </div>
+          <p class="muted card-note" id="update-status-text" data-i18n="settings.updateNote">
+            从 GitHub Releases（ccloli/agy-pet）拉取最新 agy-pet.zip 更新插件。
+          </p>
+          <div class="update-actions">
+            <button
+              type="button"
+              class="btn small"
+              id="btn-check-update"
+              data-i18n="settings.updateCheck"
+            >
+              检查更新
+            </button>
+            <button
+              type="button"
+              class="btn small primary"
+              id="btn-apply-update"
+              hidden
+              data-i18n="settings.updateInstall"
+            >
+              立即更新
+            </button>
+          </div>
+        </div>
       </section>
     </main>
 
