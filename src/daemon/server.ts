@@ -3,7 +3,7 @@ import { createReadStream, existsSync, statSync, unlinkSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, resolve } from 'node:path';
 import { loadConfig, saveConfig } from '../core/config.ts';
-import { fetchGalleryIndex, installGalleryPet } from '../core/gallery.ts';
+import { fetchGalleryCatalog, installGalleryPet } from '../core/gallery.ts';
 import { resolveLocale, t } from '../core/i18n.ts';
 import { appendLog } from '../core/logger.ts';
 import {
@@ -24,6 +24,8 @@ import type {
   AppConfig,
   DaemonSnapshot,
   GalleryEntry,
+  GallerySortMode,
+  GallerySourceId,
   HookPayload,
   PetRecord,
   RuntimeInfo,
@@ -439,13 +441,37 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
       }
 
       if (pathname === '/api/gallery' && method === 'GET') {
+        if (!config.galleryEnabled) {
+          sendJson(res, 403, { ok: false, error: t(currentLocale(), 'err.galleryDisabled') });
+          return;
+        }
         const query = url.searchParams.get('q') ?? '';
-        const items = await fetchGalleryIndex(config.galleryIndexUrl, pets, query);
-        sendJson(res, 200, { ok: true, items });
+        const sourceParam = url.searchParams.get('source');
+        const sortParam = url.searchParams.get('sort');
+        const source: GallerySourceId =
+          sourceParam === 'codexpet' || sourceParam === 'codex-pets'
+            ? sourceParam
+            : config.gallerySource;
+        const sort: GallerySortMode =
+          sortParam === 'popular' || sortParam === 'newest' || sortParam === 'name'
+            ? sortParam
+            : config.gallerySort;
+        const catalog = await fetchGalleryCatalog({
+          source,
+          sort,
+          indexUrl: config.galleryIndexUrl,
+          installedPets: pets,
+          query,
+        });
+        sendJson(res, 200, { ok: true, ...catalog });
         return;
       }
 
       if (pathname === '/api/gallery/install' && method === 'POST') {
+        if (!config.galleryEnabled) {
+          sendJson(res, 403, { ok: false, error: t(currentLocale(), 'err.galleryDisabled') });
+          return;
+        }
         const body = await readJsonBody<{ entry?: GalleryEntry; activate?: boolean }>(req);
         if (!body.entry || !body.entry.id || !body.entry.spritesheetUrl) {
           sendJson(res, 400, { ok: false, error: '缺少画廊宠物信息' });

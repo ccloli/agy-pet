@@ -93,6 +93,13 @@ const ZH_CN = {
   'gallery.search': '搜索',
   'gallery.hint':
     '直接下载到插件托管目录（无需安装 Codex），安装后即可在「我的宠物」中切换或删除。',
+  'gallery.sourceAria': '选择社区画廊数据源',
+  'gallery.sortAria': '选择社区画廊排序方式',
+  'gallery.sortPopular': '按热度排序',
+  'gallery.sortNewest': '按最新排序',
+  'gallery.sortName': '按名称 A-Z',
+  'gallery.sourceLine': '当前数据源：{source}（共 {total} 只，素材版权归原作者与社区站所有）',
+  'gallery.disabledNotice': '社区画廊已在「偏好设置 → 高级」中关闭。',
   'gallery.loading': '正在加载社区宠物清单…',
   'gallery.empty': '未找到匹配的社区宠物。',
   'gallery.loadFailed': '加载失败：{error}',
@@ -150,6 +157,13 @@ const ZH_CN = {
   'settings.noCustomDirs': '暂未添加额外外部目录',
   'settings.addedDshDir': '已添加外部 dsh-pet 目录',
   'settings.replyHeading': '气泡文字回复（Reply Bridge Sidecar）',
+  'settings.advancedHeading': '高级',
+  'settings.galleryEnabledTitle': '启用社区画廊（在线数据源）',
+  'settings.galleryEnabledDesc':
+    '关闭后将隐藏「社区画廊」标签页并禁止访问外部画廊接口，仅使用本地导入与只读目录',
+  'settings.gallerySourceTitle': '默认社区画廊数据源',
+  'settings.gallerySourceDesc':
+    '支持切换 codexpet.top（awesome-codex-pet 精选库）或 codex-pets.net（社区公开接口）',
   'settings.replyChecking': '检测中…',
   'settings.replyConnected': '已连接（气泡可输入回复）',
   'settings.replyDisabled': '未启用',
@@ -231,6 +245,7 @@ const ZH_CN = {
   'err.missingImportPath': '缺少导入路径',
   'err.petMissing': '宠物不存在',
   'err.emptyReply': '回复内容不能为空',
+  'err.galleryDisabled': '社区画廊已在偏好设置中关闭',
   'err.noConversationId': '当前没有可回复的会话 ID',
   'err.replyBridgeMissing':
     '未检测到 reply-bridge Sidecar，请在 Antigravity 设置中启用 Agy Pet Reply Bridge',
@@ -287,6 +302,13 @@ const ZH_TW: Record<MessageKey, string> = {
   'gallery.search': '搜尋',
   'gallery.hint':
     '直接下載至外掛託管目錄（無需安裝 Codex），安裝後即可在「我的寵物」中切換或刪除。',
+  'gallery.sourceAria': '選擇社群畫廊資料來源',
+  'gallery.sortAria': '選擇社群畫廊排序方式',
+  'gallery.sortPopular': '依熱度排序',
+  'gallery.sortNewest': '依最新排序',
+  'gallery.sortName': '依名稱 A-Z',
+  'gallery.sourceLine': '目前資料來源：{source}（共 {total} 隻，素材版權歸原作者與社群站所有）',
+  'gallery.disabledNotice': '社群畫廊已在「偏好設定 → 進階」中關閉。',
   'gallery.loading': '正在載入社群寵物清單…',
   'gallery.empty': '找不到符合的社群寵物。',
   'gallery.loadFailed': '載入失敗：{error}',
@@ -343,6 +365,13 @@ const ZH_TW: Record<MessageKey, string> = {
   'settings.noCustomDirs': '尚未新增額外外部目錄',
   'settings.addedDshDir': '已新增外部 dsh-pet 目錄',
   'settings.replyHeading': '氣泡文字回覆（Reply Bridge Sidecar）',
+  'settings.advancedHeading': '進階',
+  'settings.galleryEnabledTitle': '啟用社群畫廊（線上資料來源）',
+  'settings.galleryEnabledDesc':
+    '關閉後將隱藏「社群畫廊」分頁並停用外部畫廊連線，僅使用本機匯入與唯讀目錄',
+  'settings.gallerySourceTitle': '預設社群畫廊資料來源',
+  'settings.gallerySourceDesc':
+    '支援切換 codexpet.top（awesome-codex-pet 精選庫）或 codex-pets.net（社群公開 API）',
   'settings.replyChecking': '偵測中…',
   'settings.replyConnected': '已連線（氣泡可輸入回覆）',
   'settings.replyDisabled': '未啟用',
@@ -420,6 +449,7 @@ const ZH_TW: Record<MessageKey, string> = {
   'err.missingImportPath': '缺少匯入路徑',
   'err.petMissing': '寵物不存在',
   'err.emptyReply': '回覆內容不可為空',
+  'err.galleryDisabled': '社群畫廊已在偏好設定中關閉',
   'err.noConversationId': '目前沒有可回覆的對話 ID',
   'err.replyBridgeMissing':
     '未偵測到 reply-bridge Sidecar，請在 Antigravity 設定中啟用 Agy Pet Reply Bridge',
@@ -476,6 +506,14 @@ const EN: Record<MessageKey, string> = {
   'gallery.search': 'Search',
   'gallery.hint':
     'Downloads directly into the plugin library (no Codex install needed). Manage or remove anytime under My Pets.',
+  'gallery.sourceAria': 'Select community gallery source',
+  'gallery.sortAria': 'Select community gallery sort order',
+  'gallery.sortPopular': 'Popular',
+  'gallery.sortNewest': 'Newest',
+  'gallery.sortName': 'Name A–Z',
+  'gallery.sourceLine':
+    'Source: {source} ({total} pets; assets belong to their respective creators)',
+  'gallery.disabledNotice': 'Community Gallery is disabled in Settings → Advanced.',
   'gallery.loading': 'Loading community pet catalog…',
   'gallery.empty': 'No matching community pets found.',
   'gallery.loadFailed': 'Load failed: {error}',
@@ -536,6 +574,13 @@ const EN: Record<MessageKey, string> = {
   'settings.noCustomDirs': 'No extra external folders added',
   'settings.addedDshDir': 'Added external dsh-pet folder',
   'settings.replyHeading': 'Quick Bubble Reply (Reply Bridge Sidecar)',
+  'settings.advancedHeading': 'Advanced',
+  'settings.galleryEnabledTitle': 'Enable Community Gallery (online sources)',
+  'settings.galleryEnabledDesc':
+    'Turn off to hide the Community Gallery tab and block all online gallery requests',
+  'settings.gallerySourceTitle': 'Default Community Gallery Source',
+  'settings.gallerySourceDesc':
+    'Switch between codexpet.top (awesome-codex-pet) and codex-pets.net public API',
   'settings.replyChecking': 'Checking…',
   'settings.replyConnected': 'Connected (Reply Enabled)',
   'settings.replyDisabled': 'Not Enabled',
@@ -614,6 +659,7 @@ const EN: Record<MessageKey, string> = {
   'err.missingImportPath': 'Missing import path',
   'err.petMissing': 'Pet does not exist',
   'err.emptyReply': 'Reply text cannot be empty',
+  'err.galleryDisabled': 'Community Gallery is disabled in settings',
   'err.noConversationId': 'No active conversation ID to reply to',
   'err.replyBridgeMissing':
     'Reply Bridge sidecar not detected. Please enable Agy Pet Reply Bridge in Antigravity settings.',
@@ -670,6 +716,14 @@ const JA: Record<MessageKey, string> = {
   'gallery.search': '検索',
   'gallery.hint':
     'プラグイン管理フォルダへ直接ダウンロードします（Codex 本体不要）。いつでも「マイペット」から切替・削除できます。',
+  'gallery.sourceAria': 'コミュニティギャラリーのデータソースを選択',
+  'gallery.sortAria': 'コミュニティギャラリーの並び替えを選択',
+  'gallery.sortPopular': '人気順',
+  'gallery.sortNewest': '新着順',
+  'gallery.sortName': '名前順 A-Z',
+  'gallery.sourceLine':
+    'データソース: {source}（計 {total} 件・素材の権利は各作者およびコミュニティサイトに帰属します）',
+  'gallery.disabledNotice': 'コミュニティギャラリーは「環境設定 → 詳細設定」で無効化されています。',
   'gallery.loading': 'コミュニティ一覧を読み込み中…',
   'gallery.empty': '一致するペットが見つかりませんでした。',
   'gallery.loadFailed': '読み込み失敗：{error}',
@@ -729,6 +783,13 @@ const JA: Record<MessageKey, string> = {
   'settings.noCustomDirs': '追加された外部フォルダはありません',
   'settings.addedDshDir': '外部 dsh-pet フォルダを追加しました',
   'settings.replyHeading': '吹き出しテキスト返信（Reply Bridge Sidecar）',
+  'settings.advancedHeading': '詳細設定',
+  'settings.galleryEnabledTitle': 'コミュニティギャラリーを有効化（オンライン取得）',
+  'settings.galleryEnabledDesc':
+    'オフにすると「コミュニティ」タブを非表示にし、外部ギャラリー API への通信をすべて停止します',
+  'settings.gallerySourceTitle': '既定のコミュニティギャラリーソース',
+  'settings.gallerySourceDesc':
+    'codexpet.top（awesome-codex-pet）または codex-pets.net の公開 API を切り替えられます',
   'settings.replyChecking': '確認中…',
   'settings.replyConnected': '接続済み（返信可能）',
   'settings.replyDisabled': '未有効',
@@ -807,6 +868,7 @@ const JA: Record<MessageKey, string> = {
   'err.missingImportPath': '取り込みパスが指定されていません',
   'err.petMissing': 'ペットが存在しません',
   'err.emptyReply': '返信内容を入力してください',
+  'err.galleryDisabled': 'コミュニティギャラリーは設定で無効化されています',
   'err.noConversationId': '返信可能な会話 ID がありません',
   'err.replyBridgeMissing':
     'reply-bridge Sidecar が検出されません。Antigravity 設定で Agy Pet Reply Bridge を有効にしてください。',

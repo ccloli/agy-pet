@@ -37,6 +37,7 @@
           type="button"
           role="tab"
           class="tab"
+          id="tab-gallery"
           data-tab="gallery"
           data-i18n="tabs.gallery"
           aria-controls="panel-gallery"
@@ -114,6 +115,25 @@
             placeholder="搜索社区 Codex Pets（中文名 / 英文名 / 作者）…"
             aria-label="搜索社区宠物"
           />
+          <select
+            class="setting-select gallery-select"
+            id="gallery-source"
+            data-i18n-aria="gallery.sourceAria"
+            aria-label="选择社区画廊数据源"
+          >
+            <option value="codexpet">codexpet.top (awesome-codex-pet)</option>
+            <option value="codex-pets">codex-pets.net</option>
+          </select>
+          <select
+            class="setting-select gallery-select gallery-sort-select"
+            id="gallery-sort"
+            data-i18n-aria="gallery.sortAria"
+            aria-label="选择社区画廊排序方式"
+          >
+            <option value="popular" data-i18n="gallery.sortPopular">按热度排序</option>
+            <option value="newest" data-i18n="gallery.sortNewest">按最新排序</option>
+            <option value="name" data-i18n="gallery.sortName">按名称 A-Z</option>
+          </select>
           <button
             type="button"
             class="btn primary"
@@ -126,6 +146,7 @@
         <p class="muted hint-line" data-i18n="gallery.hint">
           直接下载到插件托管目录（无需安装 Codex），安装后即可在「我的宠物」中切换或删除。
         </p>
+        <p class="muted hint-line gallery-source-note" id="gallery-source-note" hidden></p>
         <div class="pet-grid" id="gallery-grid"></div>
         <div class="empty-state" id="gallery-status" hidden></div>
       </section>
@@ -378,6 +399,41 @@
               + 点击切回主窗口模式。
             </span>
           </p>
+        </div>
+
+        <div class="settings-card">
+          <div class="card-head">
+            <h2 data-i18n="settings.advancedHeading">高级</h2>
+          </div>
+
+          <div class="settings-group">
+            <label class="setting-toggle">
+              <span class="setting-text">
+                <span class="setting-title" data-i18n="settings.galleryEnabledTitle">
+                  启用社区画廊（在线数据源）
+                </span>
+                <span class="setting-desc" data-i18n="settings.galleryEnabledDesc">
+                  关闭后将隐藏「社区画廊」标签页并禁止访问外部画廊接口，仅使用本地导入与只读目录
+                </span>
+              </span>
+              <input type="checkbox" role="switch" class="toggle-switch" id="cfg-gallery-enabled" />
+            </label>
+
+            <label class="setting-row" for="cfg-gallery-source">
+              <span class="setting-text">
+                <span class="setting-title" data-i18n="settings.gallerySourceTitle">
+                  默认社区画廊数据源
+                </span>
+                <span class="setting-desc" data-i18n="settings.gallerySourceDesc">
+                  支持切换 codexpet.top（awesome-codex-pet 精选库）或 codex-pets.net（社区公开接口）
+                </span>
+              </span>
+              <select class="setting-select" id="cfg-gallery-source" name="gallerySource">
+                <option value="codexpet">codexpet.top (awesome-codex-pet)</option>
+                <option value="codex-pets">codex-pets.net</option>
+              </select>
+            </label>
+          </div>
         </div>
       </section>
     </main>

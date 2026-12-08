@@ -64,10 +64,14 @@ export interface PetRecord {
   dsh?: DshPetMeta;
 }
 
+export type GallerySourceId = 'codexpet' | 'codex-pets';
+export type GallerySortMode = 'popular' | 'newest' | 'name';
+
 export interface WindowPosition {
   x: number;
   y: number;
   petOffsetX?: number;
+  bubblePlacement?: 'top' | 'bottom';
 }
 
 export interface AppConfig {
@@ -89,6 +93,9 @@ export interface AppConfig {
   discoverCodexDir: boolean;
   discoverDshDir: boolean;
   customDshPaths: string[];
+  galleryEnabled: boolean;
+  gallerySource: GallerySourceId;
+  gallerySort: GallerySortMode;
   galleryIndexUrl: string;
 }
 
@@ -201,5 +208,10 @@ export interface GalleryEntry {
   petJsonUrl: string;
   spritesheetUrl: string;
   previewUrl?: string;
+  posterUrl?: string;
+  source?: GallerySourceId;
+  likes?: number;
+  installs?: number;
+  updatedAt?: number;
   installed: boolean;
 }

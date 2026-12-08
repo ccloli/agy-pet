@@ -5,6 +5,8 @@ import type {
   AppLanguage,
   DaemonSnapshot,
   GalleryEntry,
+  GallerySortMode,
+  GallerySourceId,
   Locale,
   PetRecord,
 } from '../core/types.ts';
@@ -23,7 +25,11 @@ const petGridEl = document.getElementById('pet-grid') as HTMLElement;
 const petsEmptyEl = document.getElementById('pets-empty') as HTMLElement;
 const dropzoneEl = document.getElementById('dropzone') as HTMLElement;
 
+const tabGalleryEl = document.getElementById('tab-gallery') as HTMLButtonElement;
 const gallerySearchEl = document.getElementById('gallery-search') as HTMLInputElement;
+const gallerySourceEl = document.getElementById('gallery-source') as HTMLSelectElement;
+const gallerySortEl = document.getElementById('gallery-sort') as HTMLSelectElement;
+const gallerySourceNoteEl = document.getElementById('gallery-source-note') as HTMLElement;
 const galleryGridEl = document.getElementById('gallery-grid') as HTMLElement;
 const galleryStatusEl = document.getElementById('gallery-status') as HTMLElement;
 
@@ -45,6 +51,8 @@ const cfgCursorLookEl = document.getElementById('cfg-cursor-look') as HTMLInputE
 const cfgDshRandomEl = document.getElementById('cfg-dsh-random') as HTMLInputElement;
 const cfgDiscoverCodexEl = document.getElementById('cfg-discover-codex') as HTMLInputElement;
 const cfgDiscoverDshEl = document.getElementById('cfg-discover-dsh') as HTMLInputElement;
+const cfgGalleryEnabledEl = document.getElementById('cfg-gallery-enabled') as HTMLInputElement;
+const cfgGallerySourceEl = document.getElementById('cfg-gallery-source') as HTMLSelectElement;
 const customDshListEl = document.getElementById('custom-dsh-list') as HTMLUListElement;
 const replyBridgeStatusEl = document.getElementById('reply-bridge-status') as HTMLElement;
 
@@ -293,6 +301,18 @@ function renderSettings(snap: DaemonSnapshot): void {
   cfgDshRandomEl.checked = c.dshRandomAnimations;
   cfgDiscoverCodexEl.checked = c.discoverCodexDir;
   cfgDiscoverDshEl.checked = c.discoverDshDir;
+  cfgGalleryEnabledEl.checked = c.galleryEnabled;
+  cfgGallerySourceEl.value = c.gallerySource;
+  cfgGallerySourceEl.disabled = !c.galleryEnabled;
+  gallerySourceEl.value = c.gallerySource;
+  gallerySortEl.value = c.gallerySort;
+  tabGalleryEl.hidden = !c.galleryEnabled;
+  if (!c.galleryEnabled) {
+    galleryLoaded = false;
+    if (tabGalleryEl.classList.contains('is-active')) {
+      activateTab('pets');
+    }
+  }
 
   customDshListEl.replaceChildren();
   if (c.customDshPaths.length === 0) {
@@ -353,6 +373,25 @@ function buildGalleryPreview(item: GalleryEntry): HTMLElement {
   const preview = document.createElement('div');
   preview.className = 'pet-preview';
 
+  // Prefer lightweight single-frame poster image when available (e.g. codex-pets.net)
+  if (item.posterUrl) {
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = item.name;
+    img.draggable = false;
+    img.onerror = () => {
+      preview.replaceChildren();
+      const fallback = document.createElement('span');
+      fallback.className = 'muted';
+      fallback.textContent = tr('gallery.previewFailed');
+      preview.appendChild(fallback);
+    };
+    img.src = item.posterUrl;
+    preview.appendChild(img);
+    return preview;
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = 192;
   canvas.height = 208;
@@ -399,16 +438,43 @@ function buildGalleryPreview(item: GalleryEntry): HTMLElement {
   return preview;
 }
 
+interface GalleryApiResponse {
+  items: GalleryEntry[];
+  total?: number;
+  sourceInfo?: { attribution: string; name: string; homepageUrl: string };
+}
+
 async function loadGallery(query: string): Promise<void> {
   galleryGridEl.replaceChildren();
+  if (snapshot && !snapshot.config.galleryEnabled) {
+    gallerySourceNoteEl.hidden = true;
+    galleryStatusEl.textContent = tr('gallery.disabledNotice');
+    galleryStatusEl.hidden = false;
+    return;
+  }
   galleryStatusEl.textContent = tr('gallery.loading');
   galleryStatusEl.hidden = false;
 
+  const source = (gallerySourceEl.value ||
+    snapshot?.config.gallerySource ||
+    'codexpet') as GallerySourceId;
+  const sort = (gallerySortEl.value ||
+    snapshot?.config.gallerySort ||
+    'popular') as GallerySortMode;
+
   try {
-    const data = await apiFetch<{ items: GalleryEntry[] }>(
-      `/api/gallery?q=${encodeURIComponent(query)}`,
-    );
+    const params = new URLSearchParams({ q: query, source, sort });
+    const data = await apiFetch<GalleryApiResponse>(`/api/gallery?${params.toString()}`);
     galleryLoaded = true;
+    if (data.sourceInfo) {
+      gallerySourceNoteEl.textContent = tr('gallery.sourceLine', {
+        source: data.sourceInfo.attribution,
+        total: data.total ?? data.items.length,
+      });
+      gallerySourceNoteEl.hidden = false;
+    } else {
+      gallerySourceNoteEl.hidden = true;
+    }
     const list = data.items.slice(0, 60);
     if (list.length === 0) {
       galleryStatusEl.textContent = tr('gallery.empty');
@@ -438,6 +504,12 @@ async function loadGallery(query: string): Promise<void> {
       const badges = document.createElement('div');
       badges.className = 'badges';
       badges.appendChild(createBadge(`Codex v${item.version}`));
+      if (typeof item.installs === 'number' && item.installs > 0) {
+        badges.appendChild(createBadge(`↓ ${item.installs}`));
+      }
+      if (typeof item.likes === 'number' && item.likes > 0) {
+        badges.appendChild(createBadge(`♥ ${item.likes}`));
+      }
       meta.appendChild(badges);
       card.appendChild(meta);
 
@@ -506,20 +578,24 @@ function connectSse(): void {
 }
 
 // Tab switching
+function activateTab(target: string): void {
+  for (const other of document.querySelectorAll<HTMLButtonElement>('.tab')) {
+    const active = other.dataset.tab === target;
+    other.classList.toggle('is-active', active);
+    other.setAttribute('aria-selected', String(active));
+  }
+  for (const panel of document.querySelectorAll<HTMLElement>('.panel')) {
+    panel.hidden = panel.id !== `panel-${target}`;
+  }
+  if (target === 'gallery' && !galleryLoaded) {
+    void loadGallery(gallerySearchEl.value);
+  }
+}
+
 for (const btn of document.querySelectorAll<HTMLButtonElement>('.tab')) {
   btn.addEventListener('click', () => {
     const target = btn.dataset.tab;
-    for (const other of document.querySelectorAll<HTMLButtonElement>('.tab')) {
-      const active = other === btn;
-      other.classList.toggle('is-active', active);
-      other.setAttribute('aria-selected', String(active));
-    }
-    for (const panel of document.querySelectorAll<HTMLElement>('.panel')) {
-      panel.hidden = panel.id !== `panel-${target}`;
-    }
-    if (target === 'gallery' && !galleryLoaded) {
-      void loadGallery(gallerySearchEl.value);
-    }
+    if (target) activateTab(target);
   });
 }
 
@@ -567,7 +643,7 @@ dropzoneEl.addEventListener('drop', async (e) => {
   }
 });
 
-// Gallery search
+// Gallery search, source & sort controls
 document.getElementById('btn-gallery-search')?.addEventListener('click', () => {
   void loadGallery(gallerySearchEl.value);
 });
@@ -575,6 +651,20 @@ gallerySearchEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     void loadGallery(gallerySearchEl.value);
   }
+});
+gallerySourceEl.addEventListener('change', () => {
+  const nextSource: GallerySourceId =
+    gallerySourceEl.value === 'codex-pets' ? 'codex-pets' : 'codexpet';
+  void patchConfig({ gallerySource: nextSource });
+  void loadGallery(gallerySearchEl.value);
+});
+gallerySortEl.addEventListener('change', () => {
+  const nextSort: GallerySortMode =
+    gallerySortEl.value === 'newest' || gallerySortEl.value === 'name'
+      ? gallerySortEl.value
+      : 'popular';
+  void patchConfig({ gallerySort: nextSort });
+  void loadGallery(gallerySearchEl.value);
 });
 
 // Delete confirmation dialog (Modern Web Guidance native <dialog> pattern)
@@ -656,6 +746,17 @@ cfgDiscoverDshEl.addEventListener(
   'change',
   () => void patchConfig({ discoverDshDir: cfgDiscoverDshEl.checked }),
 );
+cfgGalleryEnabledEl.addEventListener('change', () => {
+  const enabled = cfgGalleryEnabledEl.checked;
+  galleryLoaded = false;
+  void patchConfig({ galleryEnabled: enabled });
+});
+cfgGallerySourceEl.addEventListener('change', () => {
+  const nextSource: GallerySourceId =
+    cfgGallerySourceEl.value === 'codex-pets' ? 'codex-pets' : 'codexpet';
+  galleryLoaded = false;
+  void patchConfig({ gallerySource: nextSource });
+});
 
 document.getElementById('btn-add-dsh-dir')?.addEventListener('click', async () => {
   const picked = await window.agyPetBridge.pickImportPath('folder');

@@ -230,12 +230,23 @@ async function main(): Promise<void> {
         .optional()
         .default('')
         .describe('Optional search keyword (name, author, or id)'),
+      source: z
+        .enum(['codexpet', 'codex-pets'])
+        .optional()
+        .describe('Optional gallery source override (codexpet or codex-pets)'),
+      sort: z
+        .enum(['popular', 'newest', 'name'])
+        .optional()
+        .describe('Optional sort mode (popular, newest, or name)'),
       limit: z.number().int().min(1).max(30).optional().default(12),
     },
-    async ({ query, limit }) => {
+    async ({ query, source, sort, limit }) => {
+      const params = new URLSearchParams({ q: query });
+      if (source) params.set('source', source);
+      if (sort) params.set('sort', sort);
       const data = await daemonFetch<{ items: GalleryEntry[] }>(
         conn,
-        `/api/gallery?q=${encodeURIComponent(query)}`,
+        `/api/gallery?${params.toString()}`,
       );
       const sliced = data.items.slice(0, limit);
       if (sliced.length === 0) {
@@ -279,7 +290,7 @@ async function main(): Promise<void> {
 
   server.tool(
     'update_pet_settings',
-    'Update desktop pet display preferences (language, scale, opacity, alwaysOnTop, lockPosition, showTrayIcon, showBubble, autoHideDoneBubble, dismissDoneOnHostFocus, cursorLook, dshRandomAnimations, bubbleDurationMs).',
+    'Update desktop pet display preferences (language, scale, opacity, alwaysOnTop, lockPosition, showTrayIcon, showBubble, autoHideDoneBubble, dismissDoneOnHostFocus, cursorLook, dshRandomAnimations, bubbleDurationMs, galleryEnabled, gallerySource, gallerySort).',
     {
       language: z.enum(['auto', 'zh-CN', 'zh-TW', 'en', 'ja']).optional(),
       scale: z.number().min(0.5).max(2.0).optional(),
@@ -293,6 +304,9 @@ async function main(): Promise<void> {
       cursorLook: z.boolean().optional(),
       dshRandomAnimations: z.boolean().optional(),
       bubbleDurationMs: z.number().int().min(3000).max(60000).optional(),
+      galleryEnabled: z.boolean().optional(),
+      gallerySource: z.enum(['codexpet', 'codex-pets']).optional(),
+      gallerySort: z.enum(['popular', 'newest', 'name']).optional(),
     },
     async (patch) => {
       const res = await daemonFetch<{ config: DaemonSnapshot['config'] }>(conn, '/api/config', {

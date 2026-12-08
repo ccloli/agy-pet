@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isAppLanguage } from './i18n.ts';
 import { parseJsonc } from './jsonc.ts';
 import { writePrivateJson } from './paths.ts';
-import type { AppConfig, WindowPosition } from './types.ts';
+import type { AppConfig, GallerySortMode, GallerySourceId, WindowPosition } from './types.ts';
 
 export const LEGACY_GALLERY_INDEX_URL =
   'https://raw.githubusercontent.com/legeling/awesome-codex-pet/main/pets.json';
@@ -30,6 +30,9 @@ export const DEFAULT_CONFIG: AppConfig = {
   discoverCodexDir: true,
   discoverDshDir: true,
   customDshPaths: [],
+  galleryEnabled: true,
+  gallerySource: 'codexpet',
+  gallerySort: 'popular',
   galleryIndexUrl: DEFAULT_GALLERY_INDEX_URL,
 };
 
@@ -39,7 +42,12 @@ function clamp(val: number, min: number, max: number): number {
 
 function sanitizePosition(raw: unknown): WindowPosition | null {
   if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as { x?: unknown; y?: unknown; petOffsetX?: unknown };
+  const obj = raw as {
+    x?: unknown;
+    y?: unknown;
+    petOffsetX?: unknown;
+    bubblePlacement?: unknown;
+  };
   if (typeof obj.x !== 'number' || typeof obj.y !== 'number') return null;
   if (!Number.isFinite(obj.x) || !Number.isFinite(obj.y)) return null;
   const pos: WindowPosition = { x: Math.round(obj.x), y: Math.round(obj.y) };
@@ -49,7 +57,18 @@ function sanitizePosition(raw: unknown): WindowPosition | null {
       pos.petOffsetX = clampedOffset;
     }
   }
+  if (obj.bubblePlacement === 'top' || obj.bubblePlacement === 'bottom') {
+    pos.bubblePlacement = obj.bubblePlacement;
+  }
   return pos;
+}
+
+function sanitizeGallerySource(raw: unknown, fallback: GallerySourceId): GallerySourceId {
+  return raw === 'codexpet' || raw === 'codex-pets' ? raw : fallback;
+}
+
+function sanitizeGallerySort(raw: unknown, fallback: GallerySortMode): GallerySortMode {
+  return raw === 'popular' || raw === 'newest' || raw === 'name' ? raw : fallback;
 }
 
 export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): AppConfig {
@@ -118,6 +137,10 @@ export function sanitizeConfig(raw: unknown, base: AppConfig = DEFAULT_CONFIG): 
     discoverDshDir:
       typeof input.discoverDshDir === 'boolean' ? input.discoverDshDir : base.discoverDshDir,
     customDshPaths,
+    galleryEnabled:
+      typeof input.galleryEnabled === 'boolean' ? input.galleryEnabled : base.galleryEnabled,
+    gallerySource: sanitizeGallerySource(input.gallerySource, base.gallerySource),
+    gallerySort: sanitizeGallerySort(input.gallerySort, base.gallerySort),
     galleryIndexUrl,
   };
 }

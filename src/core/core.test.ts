@@ -30,7 +30,7 @@ import {
   importPetFromPath,
   resolvePetAssetFile,
 } from './pet-registry.ts';
-import { fetchGalleryIndex, installGalleryPet } from './gallery.ts';
+import { fetchGalleryCatalog, fetchGalleryIndex, installGalleryPet } from './gallery.ts';
 
 function makeMinimalPng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(33);
@@ -666,15 +666,120 @@ test('parseHostFocusLine decodes ASCII and Unicode JSON lines safely', () => {
   assert.equal(parseHostFocusLine('{"focused":"yes"}'), null);
 });
 
-test('config defaults and persists dismissDoneOnHostFocus', () => {
+test('config defaults and persists dismissDoneOnHostFocus, gallery settings, and bubblePlacement', () => {
   const sandbox = mkdtempSync(join(tmpdir(), 'agy-pet-focus-cfg-'));
   try {
     const initial = loadConfig(sandbox);
     assert.equal(initial.dismissDoneOnHostFocus, true);
-    const updated = saveConfig(sandbox, { dismissDoneOnHostFocus: false });
+    assert.equal(initial.galleryEnabled, true);
+    assert.equal(initial.gallerySource, 'codexpet');
+    assert.equal(initial.gallerySort, 'popular');
+
+    const updated = saveConfig(sandbox, {
+      dismissDoneOnHostFocus: false,
+      galleryEnabled: false,
+      gallerySource: 'codex-pets',
+      gallerySort: 'newest',
+      position: { x: 100, y: 0, petOffsetX: -12, bubblePlacement: 'bottom' },
+    });
     assert.equal(updated.dismissDoneOnHostFocus, false);
-    assert.equal(loadConfig(sandbox).dismissDoneOnHostFocus, false);
+    assert.equal(updated.galleryEnabled, false);
+    assert.equal(updated.gallerySource, 'codex-pets');
+    assert.equal(updated.gallerySort, 'newest');
+    assert.equal(updated.position?.bubblePlacement, 'bottom');
+
+    const reloaded = loadConfig(sandbox);
+    assert.equal(reloaded.galleryEnabled, false);
+    assert.equal(reloaded.gallerySource, 'codex-pets');
+    assert.equal(reloaded.gallerySort, 'newest');
+    assert.equal(reloaded.position?.bubblePlacement, 'bottom');
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test('fetchGalleryCatalog supports codexpet stats sorting and codex-pets.net API', async () => {
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('awesome-codex-pet') && url.endsWith('pets.json')) {
+      return new Response(
+        JSON.stringify([
+          { slug: 'alpha--a', name: 'Alpha', spriteVersionNumber: 2 },
+          { slug: 'zeta--b', name: 'Zeta', spriteVersionNumber: 1 },
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (url.includes('codexpet.top/stats.json')) {
+      return new Response(
+        JSON.stringify({
+          pets: {
+            'alpha--a': { installs: 10, likes: 1, trendingScore: 100, updatedAt: 1000 },
+            'zeta--b': { installs: 500, likes: 20, trendingScore: 9000, updatedAt: 5000 },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (url.startsWith('https://codex-pets.net/api/pets')) {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get('sort'), 'popular');
+      return new Response(
+        JSON.stringify({
+          page: 1,
+          pageSize: 30,
+          total: 2,
+          totalPages: 1,
+          pets: [
+            {
+              id: 'guga',
+              displayName: 'Guga',
+              description: 'Popular cat',
+              spriteVersionNumber: 2,
+              ownerHandle: 'alice',
+              likeCount: 96,
+              downloadCount: 40,
+              uploadedAt: '2026-06-01T00:00:00Z',
+              spritesheetUrl: 'https://codex-pets.net/assets/pets/guga/spritesheet.webp',
+              posterUrl: 'https://codex-pets.net/assets/pets/guga/poster.webp',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const pop = await fetchGalleryCatalog({
+    source: 'codexpet',
+    sort: 'popular',
+    indexUrl: 'https://cdn.jsdelivr.net/gh/legeling/awesome-codex-pet@main/pets.json',
+    installedPets: [],
+    fetchImpl: mockFetch,
+  });
+  assert.equal(pop.items[0]!.id, 'zeta--b');
+  assert.equal(pop.items[0]!.installs, 500);
+
+  const alpha = await fetchGalleryCatalog({
+    source: 'codexpet',
+    sort: 'name',
+    indexUrl: 'https://cdn.jsdelivr.net/gh/legeling/awesome-codex-pet@main/pets.json',
+    installedPets: [],
+    fetchImpl: mockFetch,
+  });
+  assert.equal(alpha.items[0]!.id, 'alpha--a');
+
+  const net = await fetchGalleryCatalog({
+    source: 'codex-pets',
+    sort: 'popular',
+    indexUrl: 'https://cdn.jsdelivr.net/gh/legeling/awesome-codex-pet@main/pets.json',
+    installedPets: [],
+    fetchImpl: mockFetch,
+  });
+  assert.equal(net.total, 2);
+  assert.equal(net.items[0]!.id, 'guga');
+  assert.equal(net.items[0]!.likes, 96);
+  assert.equal(net.items[0]!.posterUrl, 'https://codex-pets.net/assets/pets/guga/poster.webp');
+  assert.equal(net.sourceInfo.id, 'codex-pets');
 });
