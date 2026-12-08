@@ -24,6 +24,10 @@ export interface BubbleMetrics {
   height: number;
 }
 
+export interface BubbleDragState {
+  hidden: boolean;
+}
+
 const bridge = {
   getConnection(): Promise<ElectronBridgeConfig> {
     return ipcRenderer.invoke('agy:get-connection') as Promise<ElectronBridgeConfig>;
@@ -83,6 +87,12 @@ const bridge = {
     const listener = (_event: Electron.IpcRendererEvent, hint: LayoutHint): void => handler(hint);
     ipcRenderer.on('agy:layout-hint', listener);
     return () => ipcRenderer.removeListener('agy:layout-hint', listener);
+  },
+  onBubbleDragState(handler: (state: BubbleDragState) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, state: BubbleDragState): void =>
+      handler(state);
+    ipcRenderer.on('agy:bubble-drag-state', listener);
+    return () => ipcRenderer.removeListener('agy:bubble-drag-state', listener);
   },
   onDragCancel(handler: () => void): () => void {
     const listener = (): void => handler();

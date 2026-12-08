@@ -1,4 +1,5 @@
 import type {
+  BubbleDragState,
   BubbleMetrics,
   CursorVector,
   ElectronBridgeConfig,
@@ -22,6 +23,7 @@ export interface AgyPetBridge {
   getPathForFile(file: File): string;
   onCursorUpdate(handler: (vec: CursorVector) => void): () => void;
   onLayoutHint(handler: (hint: LayoutHint) => void): () => void;
+  onBubbleDragState(handler: (state: BubbleDragState) => void): () => void;
   onDragCancel(handler: () => void): () => void;
   onIgnoreMouseSync(handler: (ignore: boolean) => void): () => void;
 }

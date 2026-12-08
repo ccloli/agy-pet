@@ -27,7 +27,7 @@ import {
   type HostForegroundState,
   type HostForegroundWatcher,
 } from '../daemon/window-focus.ts';
-import type { BubbleMetrics, LayoutHint } from './preload.ts';
+import type { BubbleDragState, BubbleMetrics, LayoutHint } from './preload.ts';
 
 // Suppress Electron's blocking native Error MessageBox for non-fatal main-process exceptions;
 // record full diagnostics to the plugin log file instead.
@@ -81,6 +81,7 @@ let lastDragActivityTs = 0;
 let isApplyingPetBounds = false;
 let isApplyingBubbleBounds = false;
 let isDragging = false;
+let dragStartTs = 0;
 let dragWinOffsetX = 0;
 let dragWinOffsetY = 0;
 let dragWinWidth = 0;
@@ -91,7 +92,9 @@ let bubbleReady = false;
 let bubbleMetrics: BubbleMetrics = { visible: false, height: 0 };
 let currentBubblePlacement: LayoutHint['bubblePlacement'] = 'top';
 let currentBubbleHeight = 160;
-let bubbleShowTimer: ReturnType<typeof setTimeout> | null = null;
+let bubbleDragHidden = false;
+let bubbleDragRevealTimer: ReturnType<typeof setTimeout> | null = null;
+const DRAG_BUBBLE_FADE_OUT_WAIT_MS = 120;
 
 function applyPetIgnoreMouse(ignore: boolean, syncRenderer = false): void {
   if (!petWin || petWin.isDestroyed()) return;
@@ -121,13 +124,56 @@ function applyBubbleIgnoreMouse(ignore: boolean, syncRenderer = false): void {
   }
 }
 
+function sendBubbleDragHidden(hidden: boolean, force = false): void {
+  if (!force && bubbleDragHidden === hidden) return;
+  bubbleDragHidden = hidden;
+  if (bubbleWin && !bubbleWin.isDestroyed()) {
+    bubbleWin.webContents.send('agy:bubble-drag-state', { hidden } satisfies BubbleDragState);
+  }
+}
+
+function clearBubbleDragRevealTimer(): void {
+  if (bubbleDragRevealTimer) {
+    clearTimeout(bubbleDragRevealTimer);
+    bubbleDragRevealTimer = null;
+  }
+}
+
+function scheduleBubbleDragReveal(): void {
+  clearBubbleDragRevealTimer();
+  if (!bubbleDragHidden) {
+    syncBubbleWindow({ forceLayout: true });
+    return;
+  }
+
+  const run = (): void => {
+    bubbleDragRevealTimer = null;
+    if (isDragging) return;
+    // Reposition bubble & update top/bottom layout while still at opacity: 0, then fade in cleanly
+    syncBubbleWindow({ forceLayout: true });
+    sendBubbleDragHidden(false);
+  };
+
+  const elapsed = Date.now() - dragStartTs;
+  const waitMs =
+    bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()
+      ? Math.max(0, DRAG_BUBBLE_FADE_OUT_WAIT_MS - elapsed)
+      : 0;
+
+  if (waitMs > 0) {
+    bubbleDragRevealTimer = setTimeout(run, waitMs);
+  } else {
+    run();
+  }
+}
+
 function cancelActiveDrag(): void {
   const wasDragging = isDragging;
   isDragging = false;
   lastDragActivityTs = 0;
   if (wasDragging && petWin && !petWin.isDestroyed()) {
     petWin.webContents.send('agy:drag-cancel');
-    syncBubbleWindow({ delayShow: true });
+    scheduleBubbleDragReveal();
   }
 }
 
@@ -395,30 +441,14 @@ function solveInitialPetLayout(
   return solvePetWindowBounds(desiredCx, desiredCy, width, height, scale, isDsh, hasPet, true);
 }
 
-function syncBubbleWindow(options: { delayShow?: boolean; forceLayout?: boolean } = {}): void {
-  if (!bubbleWin || bubbleWin.isDestroyed() || !petWin || petWin.isDestroyed()) return;
-
-  const shouldShow = Boolean(
-    latestSnapshot?.config.visible !== false &&
-    latestSnapshot?.config.showBubble !== false &&
-    bubbleMetrics.visible &&
-    !isDragging &&
-    bubbleReady,
-  );
-
-  if (bubbleShowTimer) {
-    clearTimeout(bubbleShowTimer);
-    bubbleShowTimer = null;
-  }
-
-  if (!shouldShow) {
-    if (bubbleWin.isVisible()) {
-      bubbleWin.hide();
-    }
-    applyBubbleIgnoreMouse(true, true);
-    return;
-  }
-
+function computeBubbleLayout(): {
+  bubbleX: number;
+  bubbleY: number;
+  bubbleW: number;
+  bubbleH: number;
+  placement: LayoutHint['bubblePlacement'];
+} | null {
+  if (!petWin || petWin.isDestroyed()) return null;
   const scale = latestSnapshot?.config.scale ?? 1;
   const isDsh = isActiveDshPet();
   const hasPet = hasInstalledPet();
@@ -438,7 +468,6 @@ function syncBubbleWindow(options: { delayShow?: boolean; forceLayout?: boolean 
     BUBBLE_MIN_H,
     Math.min(BUBBLE_MAX_H, Math.ceil(bubbleMetrics.height) + BUBBLE_PAD_V),
   );
-  currentBubbleHeight = bubbleH;
 
   const spaceAbove = cy - topHalfH - wa.y;
   const spaceBelow = wa.y + wa.height - (cy + bottomHalfH);
@@ -462,27 +491,53 @@ function syncBubbleWindow(options: { delayShow?: boolean; forceLayout?: boolean 
       ? wa.y
       : Math.round(Math.min(Math.max(rawBubbleY, wa.y), wa.y + wa.height - bubbleH));
 
-  sendBubbleLayoutHint(placement, Boolean(options.forceLayout));
-  setBubbleBoundsSafe(bubbleX, bubbleY, bubbleW, bubbleH);
+  return { bubbleX, bubbleY, bubbleW, bubbleH, placement };
+}
+
+function syncBubbleWindow(options: { forceLayout?: boolean } = {}): void {
+  if (!bubbleWin || bubbleWin.isDestroyed() || !petWin || petWin.isDestroyed()) return;
+
+  // Let bubble renderer drive showBubble fade-out via bubbleMetrics.visible, while config.visible
+  // immediately hides both windows together when the user hides the entire pet.
+  const shouldShow = Boolean(
+    latestSnapshot?.config.visible !== false && bubbleMetrics.visible && bubbleReady,
+  );
+
+  if (!shouldShow) {
+    clearBubbleDragRevealTimer();
+    if (bubbleWin.isVisible()) {
+      bubbleWin.hide();
+    }
+    applyBubbleIgnoreMouse(true, true);
+    if (!isDragging) {
+      sendBubbleDragHidden(false);
+    }
+    // Keep top/bottom placement fresh while idle so the next bubble enters from the right side
+    if (options.forceLayout) {
+      const idleLayout = computeBubbleLayout();
+      if (idleLayout) {
+        sendBubbleLayoutHint(idleLayout.placement, true);
+      }
+    }
+    return;
+  }
+
+  // Never move or show bubbleWin while dragging or waiting for drag fade-out to settle;
+  // keeping the OS window alive at opacity: 0 avoids Windows DWM showInactive() flash.
+  if (isDragging || bubbleDragRevealTimer !== null) {
+    applyBubbleIgnoreMouse(true, true);
+    return;
+  }
+
+  const layout = computeBubbleLayout();
+  if (!layout) return;
+  currentBubbleHeight = layout.bubbleH;
+
+  sendBubbleLayoutHint(layout.placement, Boolean(options.forceLayout));
+  setBubbleBoundsSafe(layout.bubbleX, layout.bubbleY, layout.bubbleW, layout.bubbleH);
 
   if (!bubbleWin.isVisible()) {
-    if (options.delayShow) {
-      bubbleShowTimer = setTimeout(() => {
-        bubbleShowTimer = null;
-        if (
-          bubbleWin &&
-          !bubbleWin.isDestroyed() &&
-          !isDragging &&
-          bubbleMetrics.visible &&
-          latestSnapshot?.config.visible !== false &&
-          latestSnapshot?.config.showBubble !== false
-        ) {
-          bubbleWin.showInactive();
-        }
-      }, 36);
-    } else {
-      bubbleWin.showInactive();
-    }
+    bubbleWin.showInactive();
   }
 }
 
@@ -1056,6 +1111,9 @@ function createBubbleWindow(initial: DaemonSnapshot | null): void {
     bubbleReady = true;
     isBubbleIgnoringMouse = true;
     bubbleWin.setIgnoreMouseEvents(true, { forward: true });
+    if (bubbleDragHidden) {
+      sendBubbleDragHidden(true, true);
+    }
     syncBubbleWindow({ forceLayout: true });
   });
 
@@ -1304,6 +1362,7 @@ function registerIpcHandlers(): void {
 
   const commitPosition = async (): Promise<{ x: number; y: number } | null> => {
     if (!petWin || petWin.isDestroyed()) return null;
+    const wasDragging = isDragging;
     isDragging = false;
     lastDragActivityTs = 0;
     const scale = latestSnapshot?.config.scale ?? 1;
@@ -1323,7 +1382,11 @@ function registerIpcHandlers(): void {
       true,
     );
     setPetBoundsSafe(solved.x, solved.y, width, height);
-    syncBubbleWindow({ delayShow: true });
+    if (wasDragging) {
+      scheduleBubbleDragReveal();
+    } else {
+      syncBubbleWindow({ forceLayout: true });
+    }
     const savedPos = {
       x: Math.round(solved.cx),
       y: Math.round(solved.cy),
@@ -1339,6 +1402,7 @@ function registerIpcHandlers(): void {
   ipcMain.on('agy:drag-start', () => {
     if (!petWin || petWin.isDestroyed()) return;
     if (latestSnapshot?.config.lockPosition) return;
+    clearBubbleDragRevealTimer();
     const cursor = screen.getCursorScreenPoint();
     const scale = latestSnapshot?.config.scale ?? 1;
     const { width, height } = petWindowDimensions(scale, isActiveDshPet(), hasInstalledPet());
@@ -1350,9 +1414,12 @@ function registerIpcHandlers(): void {
     lastDragWinX = bounds.x;
     lastDragWinY = bounds.y;
     isDragging = true;
-    lastDragActivityTs = Date.now();
-    // Hide bubble window cleanly while dragging so pet moves smoothly with zero distraction
-    syncBubbleWindow();
+    dragStartTs = Date.now();
+    lastDragActivityTs = dragStartTs;
+    // Fade bubble out inside the live transparent window instead of calling bubbleWin.hide()
+    // so dragging stays single-window smooth and release never triggers a Windows DWM flash.
+    applyBubbleIgnoreMouse(true, true);
+    sendBubbleDragHidden(true);
   });
 
   ipcMain.on('agy:drag-move', () => {
@@ -1493,10 +1560,7 @@ if (!singleLock) {
     isQuitting = true;
     sseAbort?.abort();
     if (cursorTimer) clearInterval(cursorTimer);
-    if (bubbleShowTimer) {
-      clearTimeout(bubbleShowTimer);
-      bubbleShowTimer = null;
-    }
+    clearBubbleDragRevealTimer();
     stopHostFocusWatcher();
     if (bubbleWin && !bubbleWin.isDestroyed()) {
       bubbleWin.destroy();

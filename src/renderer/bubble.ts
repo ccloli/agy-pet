@@ -15,6 +15,7 @@ let lastMouseClientX = -1;
 let lastMouseClientY = -1;
 let lastReportedVisible: boolean | null = null;
 let lastReportedHeight = -1;
+let lastPositiveHeight = 0;
 
 interface BubbleCardRefs {
   conversationId: string;
@@ -31,6 +32,7 @@ interface BubbleCardRefs {
 }
 
 const bubbleCards = new Map<string, BubbleCardRefs>();
+const exitingCards = new Map<string, { refs: BubbleCardRefs; token: number }>();
 const seenDoneUpdatedAt = new Map<string, number>();
 const doneGlowTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 
@@ -38,6 +40,12 @@ let stackHovered = false;
 let userPinnedConvId: string | null = null;
 let replyOpenConvId: string | null = null;
 let syncingStack = false;
+let isStackExiting = false;
+let stackExitToken = 0;
+let cardExitSeq = 0;
+let isDragHidden = false;
+let dragRevealRaf1: number | null = null;
+let dragRevealRaf2: number | null = null;
 
 function tr(key: MessageKey, vars?: Record<string, string | number>): string {
   return t(currentLocale, key, vars);
@@ -83,8 +91,9 @@ function pointInRect(x: number, y: number, rect: DOMRect, pad = 0): boolean {
 }
 
 function isPointOnBubble(clientX: number, clientY: number): boolean {
-  if (bubbleStackEl.hidden) return false;
+  if (bubbleStackEl.hidden || isStackExiting || isDragHidden) return false;
   for (const refs of bubbleCards.values()) {
+    if (refs.detailsEl.classList.contains('is-exiting')) continue;
     if (pointInRect(clientX, clientY, refs.detailsEl.getBoundingClientRect(), 2)) {
       return true;
     }
@@ -107,16 +116,162 @@ function refreshMousePassThrough(): void {
 }
 
 function reportMetrics(force = false): void {
-  const visible = !bubbleStackEl.hidden && bubbleCards.size > 0;
-  const height = visible
-    ? Math.ceil(Math.max(bubbleStackEl.scrollHeight, bubbleStackEl.getBoundingClientRect().height))
-    : 0;
+  // Keep bubbleWin visible at its last positive height while the fade-out animation runs
+  const visible = isStackExiting || (!bubbleStackEl.hidden && bubbleCards.size > 0);
+  const measuredHeight =
+    !bubbleStackEl.hidden && bubbleCards.size > 0
+      ? Math.ceil(
+          Math.max(bubbleStackEl.scrollHeight, bubbleStackEl.getBoundingClientRect().height),
+        )
+      : 0;
+  if (measuredHeight > 0) {
+    lastPositiveHeight = measuredHeight;
+  }
+  const height = visible ? (isStackExiting ? lastPositiveHeight : measuredHeight) : 0;
   if (!force && visible === lastReportedVisible && Math.abs(height - lastReportedHeight) < 2) {
     return;
   }
   lastReportedVisible = visible;
   lastReportedHeight = height;
   window.agyPetBridge.reportBubbleMetrics({ visible, height });
+}
+
+function cancelDragRevealFrames(): void {
+  if (dragRevealRaf1 !== null) {
+    cancelAnimationFrame(dragRevealRaf1);
+    dragRevealRaf1 = null;
+  }
+  if (dragRevealRaf2 !== null) {
+    cancelAnimationFrame(dragRevealRaf2);
+    dragRevealRaf2 = null;
+  }
+}
+
+async function waitForCssTransitions(el: HTMLElement, maxMs: number): Promise<void> {
+  const transitions = el
+    .getAnimations()
+    .filter((anim) => typeof CSSTransition === 'undefined' || anim instanceof CSSTransition);
+  if (transitions.length === 0) return;
+  await Promise.race([
+    Promise.allSettled(transitions.map((anim) => anim.finished)),
+    new Promise<void>((resolve) => setTimeout(resolve, maxMs)),
+  ]);
+}
+
+function clearDoneGlow(el: HTMLElement): void {
+  const prevTimer = doneGlowTimers.get(el);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    doneGlowTimers.delete(el);
+  }
+  el.classList.remove('is-just-done');
+}
+
+function cancelStackExit(): void {
+  stackExitToken += 1;
+  isStackExiting = false;
+}
+
+function finishStackExitImmediately(): void {
+  cancelStackExit();
+  for (const entry of exitingCards.values()) {
+    entry.token += 1;
+  }
+  exitingCards.clear();
+  bubbleCards.clear();
+  bubbleStackEl.replaceChildren();
+  bubbleStackEl.hidden = true;
+  refreshMousePassThrough();
+  reportMetrics();
+}
+
+function beginStackExit(): void {
+  replyOpenConvId = null;
+  userPinnedConvId = null;
+  stackHovered = false;
+  for (const entry of exitingCards.values()) {
+    entry.token += 1;
+  }
+  exitingCards.clear();
+
+  if (bubbleStackEl.hidden && !isStackExiting) {
+    bubbleCards.clear();
+    bubbleStackEl.replaceChildren();
+    refreshMousePassThrough();
+    reportMetrics();
+    return;
+  }
+  if (isStackExiting) {
+    refreshMousePassThrough();
+    return;
+  }
+
+  // Already invisible during pet drag -> tear down cleanly with zero wait
+  if (isDragHidden) {
+    finishStackExitImmediately();
+    return;
+  }
+
+  const token = ++stackExitToken;
+  isStackExiting = true;
+  bubbleCards.clear();
+  for (const child of bubbleStackEl.children) {
+    if (child instanceof HTMLElement) {
+      clearDoneGlow(child);
+    }
+  }
+  bubbleStackEl.hidden = true;
+  refreshMousePassThrough();
+  reportMetrics();
+
+  void (async () => {
+    await waitForCssTransitions(bubbleStackEl, 260);
+    if (token !== stackExitToken) return;
+    isStackExiting = false;
+    bubbleStackEl.replaceChildren();
+    refreshMousePassThrough();
+    reportMetrics();
+  })();
+}
+
+function startCardExit(convId: string, refs: BubbleCardRefs): void {
+  bubbleCards.delete(convId);
+  clearDoneGlow(refs.detailsEl);
+  // Detach from exclusive <details name="..."> accordion so opening the next card
+  // does not abruptly snap-collapse this card while it is fading out.
+  refs.detailsEl.removeAttribute('name');
+  refs.detailsEl.classList.add('is-exiting');
+  const token = ++cardExitSeq;
+  exitingCards.set(convId, { refs, token });
+
+  void (async () => {
+    await waitForCssTransitions(refs.detailsEl, 240);
+    const active = exitingCards.get(convId);
+    if (!active || active.token !== token) return;
+    exitingCards.delete(convId);
+    refs.detailsEl.remove();
+    refreshMousePassThrough();
+    reportMetrics();
+  })();
+}
+
+function dismissCardLocally(convId: string, refs: BubbleCardRefs): void {
+  if (replyOpenConvId === convId) replyOpenConvId = null;
+  if (userPinnedConvId === convId) userPinnedConvId = null;
+
+  if (bubbleCards.size <= 1) {
+    beginStackExit();
+    return;
+  }
+
+  startCardExit(convId, refs);
+  const remaining = [...bubbleCards.values()];
+  if (!remaining.some((c) => c.detailsEl.open)) {
+    const last = remaining[remaining.length - 1];
+    if (last) last.detailsEl.open = true;
+  }
+  refreshMousePassThrough();
+  reportMetrics();
 }
 
 function closeReplyForCard(convId: string): void {
@@ -222,22 +377,8 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   const confirmAndFocus = (): void => {
     focusAntigravityHost();
     if (refs.lastItem.state === 'done' && replyOpenConvId !== convId) {
-      if (userPinnedConvId === convId) userPinnedConvId = null;
-      detailsEl.remove();
-      bubbleCards.delete(convId);
-      if (bubbleCards.size === 0) {
-        stackHovered = false;
-        bubbleStackEl.hidden = true;
-      } else {
-        const remaining = [...bubbleCards.values()];
-        if (!remaining.some((c) => c.detailsEl.open)) {
-          const last = remaining[remaining.length - 1];
-          if (last) last.detailsEl.open = true;
-        }
-      }
+      dismissCardLocally(convId, refs);
       void postApi('/api/dismiss', { conversationId: convId });
-      refreshMousePassThrough();
-      reportMetrics();
     }
   };
 
@@ -272,23 +413,8 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   closeBtn.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (replyOpenConvId === convId) replyOpenConvId = null;
-    if (userPinnedConvId === convId) userPinnedConvId = null;
-    detailsEl.remove();
-    bubbleCards.delete(convId);
-    if (bubbleCards.size === 0) {
-      stackHovered = false;
-      bubbleStackEl.hidden = true;
-    } else {
-      const remaining = [...bubbleCards.values()];
-      if (!remaining.some((c) => c.detailsEl.open)) {
-        const last = remaining[remaining.length - 1];
-        if (last) last.detailsEl.open = true;
-      }
-    }
+    dismissCardLocally(convId, refs);
     void postApi('/api/dismiss', { conversationId: convId });
-    refreshMousePassThrough();
-    reportMetrics();
   });
 
   replyTriggerBtn.addEventListener('click', (e) => {
@@ -428,14 +554,13 @@ function syncBubble(snap: DaemonSnapshot): void {
   }
 
   if (effective.length === 0) {
-    replyOpenConvId = null;
-    userPinnedConvId = null;
-    bubbleCards.clear();
-    bubbleStackEl.replaceChildren();
-    bubbleStackEl.hidden = true;
-    refreshMousePassThrough();
-    reportMetrics();
+    beginStackExit();
     return;
+  }
+
+  if (isStackExiting) {
+    cancelStackExit();
+    bubbleStackEl.replaceChildren();
   }
 
   if (userPinnedConvId && !effective.some((s) => s.conversationId === userPinnedConvId)) {
@@ -448,28 +573,43 @@ function syncBubble(snap: DaemonSnapshot): void {
 
   syncingStack = true;
   try {
-    for (const [id, refs] of bubbleCards) {
+    for (const [id, refs] of [...bubbleCards.entries()]) {
       if (!keepIds.has(id)) {
-        refs.detailsEl.remove();
-        bubbleCards.delete(id);
+        startCardExit(id, refs);
       }
     }
 
     for (const item of visualOrder) {
       let refs = bubbleCards.get(item.conversationId);
       if (!refs) {
-        refs = createBubbleCard(item);
-        bubbleCards.set(item.conversationId, refs);
-        bubbleStackEl.appendChild(refs.detailsEl);
+        const exiting = exitingCards.get(item.conversationId);
+        if (exiting) {
+          exitingCards.delete(item.conversationId);
+          refs = exiting.refs;
+          refs.detailsEl.classList.remove('is-exiting');
+          refs.detailsEl.name = 'pet-bubble-stack';
+          bubbleCards.set(item.conversationId, refs);
+        } else {
+          refs = createBubbleCard(item);
+          bubbleCards.set(item.conversationId, refs);
+          bubbleStackEl.appendChild(refs.detailsEl);
+        }
       }
       updateBubbleCard(refs, item, item.conversationId === desiredOpenId);
     }
 
     if (!replyOpenConvId) {
-      for (let i = 0; i < visualOrder.length; i += 1) {
-        const expected = bubbleCards.get(visualOrder[i]!.conversationId)?.detailsEl;
-        if (expected && bubbleStackEl.children[i] !== expected) {
-          bubbleStackEl.insertBefore(expected, bubbleStackEl.children[i] ?? null);
+      let cursor = bubbleStackEl.firstElementChild;
+      for (const item of visualOrder) {
+        while (cursor && cursor.classList.contains('is-exiting')) {
+          cursor = cursor.nextElementSibling;
+        }
+        const expected = bubbleCards.get(item.conversationId)?.detailsEl;
+        if (!expected) continue;
+        if (cursor !== expected) {
+          bubbleStackEl.insertBefore(expected, cursor);
+        } else {
+          cursor = cursor.nextElementSibling;
         }
       }
     }
@@ -550,6 +690,32 @@ async function boot(): Promise<void> {
     shellEl.dataset.bubblePlacement = hint.bubblePlacement;
     refreshMousePassThrough();
     reportMetrics();
+  });
+
+  window.agyPetBridge.onBubbleDragState((state) => {
+    cancelDragRevealFrames();
+    if (state.hidden) {
+      isDragHidden = true;
+      bubbleStackEl.dataset.dragHidden = 'true';
+      if (isStackExiting) {
+        finishStackExitImmediately();
+      } else {
+        refreshMousePassThrough();
+      }
+      return;
+    }
+
+    // Wait two animation frames so repositioned window bounds and updated top/bottom
+    // placement commit while opacity is still 0, then smoothly fade & glide back in.
+    dragRevealRaf1 = requestAnimationFrame(() => {
+      dragRevealRaf1 = null;
+      dragRevealRaf2 = requestAnimationFrame(() => {
+        dragRevealRaf2 = null;
+        isDragHidden = false;
+        delete bubbleStackEl.dataset.dragHidden;
+        refreshMousePassThrough();
+      });
+    });
   });
 
   window.agyPetBridge.onIgnoreMouseSync((ignore) => {
