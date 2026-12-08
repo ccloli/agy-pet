@@ -75,27 +75,22 @@ jobs:
         run: |
           npm run package
           cp "release/agy-pet-v${{ steps.meta.outputs.version }}.zip" "release/agy-pet.zip"
-          ls -lh release/
+          ls -lh release/agy-pet.zip
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease == true && 'true' || 'false' }}
         run: |
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" \
-              "release/agy-pet-v${VERSION}.zip" \
-              "release/agy-pet.zip" \
-              --clobber
+            gh release upload "${TAG}" "release/agy-pet.zip" --clobber
           else
             EXTRA_FLAGS=""
             if [ "${PRERELEASE}" = "true" ]; then
               EXTRA_FLAGS="--prerelease"
             fi
             gh release create "${TAG}" \
-              "release/agy-pet-v${VERSION}.zip" \
               "release/agy-pet.zip" \
               --title "Agy Pet ${TAG}" \
               --generate-notes \

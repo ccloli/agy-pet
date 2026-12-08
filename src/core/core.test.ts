@@ -127,7 +127,7 @@ test('transcript helpers extract Antigravity PLANNER_RESPONSE dialogue and first
     assert.equal(readFirstUserPromptTitle(file), '帮我优化一下登录页性能');
     assert.equal(readLatestTranscriptSummary(file), '已完成 登录页 优化，详见 login.ts。');
 
-    const store = new SessionStateStore();
+    const store = new SessionStateStore({ locale: 'zh-CN' });
     store.setConversationTitle('conv-1', 'Login Page Perf Optimization');
     // PreInvocation must NOT show user input; shows default thinking state instead
     store.applyHook({
@@ -318,7 +318,7 @@ test('SessionStateStore filters out internal subagent conversations via transcri
     assert.equal(isSubagentTranscript(mainTranscript), false);
     assert.equal(isSubagentTranscript(subTranscript), true);
 
-    const store = new SessionStateStore();
+    const store = new SessionStateStore({ locale: 'zh-CN' });
     assert.equal(
       store.applyHook({
         hookEventName: 'PreInvocation',
