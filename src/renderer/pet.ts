@@ -76,9 +76,7 @@ let dshOneShotReason: DshOneShotReason | null = null;
 let dshDoneConvId: string | null = null;
 let dshDragActive = false;
 let videoPlayToken = 0;
-let outgoingPauseTimer: ReturnType<typeof setTimeout> | null = null;
 let cancelPendingVideoFrame: (() => void) | null = null;
-const VIDEO_CROSSFADE_MS = 180;
 
 const CODEX_ROW_RUN_RIGHT = 1;
 const CODEX_ROW_RUN_LEFT = 2;
@@ -423,23 +421,6 @@ function cancelPendingDshLoad(): void {
   backEl.onerror = null;
 }
 
-function settleInFlightCrossfade(): void {
-  if (outgoingPauseTimer) {
-    clearTimeout(outgoingPauseTimer);
-    outgoingPauseTimer = null;
-  }
-  const frontEl = getFrontVideoEl();
-  const backEl = getBackVideoEl();
-  if (frontVideoAnim) {
-    // Snap the currently active front clip to 100% solid opacity immediately before touching back slot
-    frontEl.classList.remove('is-back', 'is-entering');
-    frontEl.classList.add('is-front', 'is-instant');
-    void frontEl.offsetWidth;
-  }
-  backEl.classList.remove('is-back', 'is-front', 'is-entering', 'is-instant');
-  backEl.pause();
-}
-
 function waitForDecodedVideoFrame(video: HTMLVideoElement, cb: () => void): () => void {
   let finished = false;
   let rvfcId: number | null = null;
@@ -482,16 +463,12 @@ function resetDshVideoState(): void {
     cancelPendingVideoFrame();
     cancelPendingVideoFrame = null;
   }
-  if (outgoingPauseTimer) {
-    clearTimeout(outgoingPauseTimer);
-    outgoingPauseTimer = null;
-  }
   videoAEl.onended = null;
   videoAEl.onerror = null;
   videoBEl.onended = null;
   videoBEl.onerror = null;
-  videoAEl.classList.remove('is-front', 'is-back', 'is-entering', 'is-instant');
-  videoBEl.classList.remove('is-front', 'is-back', 'is-entering', 'is-instant');
+  videoAEl.classList.remove('is-front');
+  videoBEl.classList.remove('is-front');
   videoAEl.pause();
   videoBEl.pause();
   frontVideoToken = 0;
@@ -651,8 +628,6 @@ function playDshVideo(
     cancelPendingVideoFrame();
     cancelPendingVideoFrame = null;
   }
-  // Ensure any in-progress fade locks front video at 100% opacity before reusing the back buffer
-  settleInFlightCrossfade();
 
   pendingVideoPetId = pet.id;
   pendingVideoAnim = animName;
@@ -665,6 +640,7 @@ function playDshVideo(
 
   const preferredExt = platform === 'darwin' ? '.mov' : '.webm';
   nextEl.onended = null;
+  nextEl.classList.remove('is-front');
   nextEl.src = assetUrl(pet.id, `anim/${animName}${preferredExt}`);
   nextEl.loop = !once;
   nextEl.muted = true;
@@ -686,19 +662,14 @@ function playDshVideo(
 
   const onReady = (): void => {
     if (token !== videoPlayToken) return;
-    if (outgoingPauseTimer) {
-      clearTimeout(outgoingPauseTimer);
-      outgoingPauseTimer = null;
-    }
 
-    // Clear stale handlers on outgoing buffer immediately so it cannot hijack state while backing
+    // Clear stale handlers on outgoing buffer immediately so it cannot hijack state
     oldEl.onended = null;
     oldEl.onerror = null;
 
     const finishSwap = (): void => {
       if (token !== videoPlayToken) return;
       cancelPendingVideoFrame = null;
-      const hadFront = Boolean(frontVideoAnim);
       frontVideoToken = token;
       frontVideoPetId = pet.id;
       frontVideoAnim = animName;
@@ -706,20 +677,10 @@ function playDshVideo(
       pendingVideoPetId = '';
       pendingVideoAnim = '';
 
-      if (hadFront) {
-        // Keep outgoing clip at 100% opacity underneath while incoming clip fades smoothly on top
-        oldEl.classList.remove('is-front', 'is-entering', 'is-instant');
-        oldEl.classList.add('is-back');
-        nextEl.classList.remove('is-back', 'is-front', 'is-instant');
-        nextEl.classList.add('is-entering');
-        void nextEl.offsetWidth;
-        nextEl.classList.remove('is-entering');
-        nextEl.classList.add('is-front');
-      } else {
-        oldEl.classList.remove('is-front', 'is-back', 'is-entering', 'is-instant');
-        nextEl.classList.remove('is-back', 'is-entering');
-        nextEl.classList.add('is-front', 'is-instant');
-      }
+      // Atomic same-frame hard cut after frame 0 is decoded: zero blank flash, zero ghosting
+      nextEl.classList.add('is-front');
+      oldEl.classList.remove('is-front');
+      oldEl.pause();
       activeVideoSlot = nextSlot;
 
       if (once) {
@@ -763,16 +724,6 @@ function playDshVideo(
       }
 
       refreshMousePassThrough();
-      // Keep outgoing clip alive at 100% opacity behind the incoming fade, then hide & pause it
-      if (hadFront) {
-        outgoingPauseTimer = setTimeout(() => {
-          outgoingPauseTimer = null;
-          if (!oldEl.classList.contains('is-front')) {
-            oldEl.classList.remove('is-back', 'is-entering', 'is-instant');
-            oldEl.pause();
-          }
-        }, VIDEO_CROSSFADE_MS);
-      }
     };
 
     const scheduleSwapAfterDecode = (): void => {
