@@ -169,7 +169,7 @@ const ZH_CN = {
   'settings.appIcon.cosmicSquircle': '深空星夜徽章',
   'settings.appIcon.classicSvg': '经典 SVG',
   'settings.iconAttribution':
-    'Gemini 娘形象设定来自 B 站 @ZipZipPipe ，相关图片资源遵循 CC BY-NC-SA 4.0 协议',
+    '本项目中图标的 Gemini 娘形象设定来自 B 站 @ZipZipPipe，在 Gemini 4 Neon 的指导下使用 GPT Image 2.6 Sunburst 生成，相关图片资源遵循 CC BY-NC-SA 4.0 协议。',
   'settings.gallerySourceTitle': '默认社区画廊数据源',
   'settings.gallerySourceDesc':
     '支持切换 codexpet.top（awesome-codex-pet 精选库）或 codex-pets.net（社区公开接口）',
@@ -386,7 +386,7 @@ const ZH_TW: Record<MessageKey, string> = {
   'settings.appIcon.cosmicSquircle': '深空星夜徽章',
   'settings.appIcon.classicSvg': '經典 SVG',
   'settings.iconAttribution':
-    'Gemini 娘形象設定來自 B 站 @ZipZipPipe ，相關圖片資源遵循 CC BY-NC-SA 4.0 協議',
+    '本專案中圖示的 Gemini 娘形象設定來自 B 站 @ZipZipPipe，在 Gemini 4 Neon 的指導下使用 GPT Image 2.6 Sunburst 生成，相關圖片資源遵循 CC BY-NC-SA 4.0 協議。',
   'settings.gallerySourceTitle': '預設社群畫廊資料來源',
   'settings.gallerySourceDesc':
     '支援切換 codexpet.top（awesome-codex-pet 精選庫）或 codex-pets.net（社群公開 API）',
@@ -604,7 +604,7 @@ const EN: Record<MessageKey, string> = {
   'settings.appIcon.cosmicSquircle': 'Cosmic Badge',
   'settings.appIcon.classicSvg': 'Classic SVG',
   'settings.iconAttribution':
-    'Gemini-chan character design by Bilibili @ZipZipPipe; related image assets are licensed under CC BY-NC-SA 4.0',
+    'Gemini-chan character design by Bilibili @ZipZipPipe; icon artwork generated with GPT Image 2.6 Sunburst under the guidance of Gemini 4 Neon, licensed under CC BY-NC-SA 4.0.',
   'settings.gallerySourceTitle': 'Default Community Gallery Source',
   'settings.gallerySourceDesc':
     'Switch between codexpet.top (awesome-codex-pet) and codex-pets.net public API',
@@ -822,7 +822,7 @@ const JA: Record<MessageKey, string> = {
   'settings.appIcon.cosmicSquircle': '星空バッジ',
   'settings.appIcon.classicSvg': 'クラシック SVG',
   'settings.iconAttribution':
-    'Gemini 娘キャラクター設定：Bilibili @ZipZipPipe ／関連画像リソースは CC BY-NC-SA 4.0 ライセンスに従います',
+    '本プロジェクトのアイコンにおける Gemini 娘キャラクター設定は Bilibili @ZipZipPipe 氏によるもので、Gemini 4 Neon の指導のもと GPT Image 2.6 Sunburst で生成されました。関連画像リソースは CC BY-NC-SA 4.0 ライセンスに従います。',
   'settings.gallerySourceTitle': '既定のコミュニティギャラリーソース',
   'settings.gallerySourceDesc':
     'codexpet.top（awesome-codex-pet）または codex-pets.net の公開 API を切り替えられます',
