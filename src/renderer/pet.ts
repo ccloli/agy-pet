@@ -77,7 +77,8 @@ let dshDoneConvId: string | null = null;
 let dshDragActive = false;
 let videoPlayToken = 0;
 let outgoingPauseTimer: ReturnType<typeof setTimeout> | null = null;
-const VIDEO_CROSSFADE_MS = 220;
+let cancelPendingVideoFrame: (() => void) | null = null;
+const VIDEO_CROSSFADE_MS = 180;
 
 const CODEX_ROW_RUN_RIGHT = 1;
 const CODEX_ROW_RUN_LEFT = 2;
@@ -409,6 +410,10 @@ function getBackVideoEl(): HTMLVideoElement {
 }
 
 function cancelPendingDshLoad(): void {
+  if (cancelPendingVideoFrame) {
+    cancelPendingVideoFrame();
+    cancelPendingVideoFrame = null;
+  }
   if (!pendingVideoAnim && !pendingVideoPetId) return;
   videoPlayToken += 1;
   pendingVideoPetId = '';
@@ -418,8 +423,65 @@ function cancelPendingDshLoad(): void {
   backEl.onerror = null;
 }
 
+function settleInFlightCrossfade(): void {
+  if (outgoingPauseTimer) {
+    clearTimeout(outgoingPauseTimer);
+    outgoingPauseTimer = null;
+  }
+  const frontEl = getFrontVideoEl();
+  const backEl = getBackVideoEl();
+  if (frontVideoAnim) {
+    // Snap the currently active front clip to 100% solid opacity immediately before touching back slot
+    frontEl.classList.remove('is-back', 'is-entering');
+    frontEl.classList.add('is-front', 'is-instant');
+    void frontEl.offsetWidth;
+  }
+  backEl.classList.remove('is-back', 'is-front', 'is-entering', 'is-instant');
+  backEl.pause();
+}
+
+function waitForDecodedVideoFrame(video: HTMLVideoElement, cb: () => void): () => void {
+  let finished = false;
+  let rvfcId: number | null = null;
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(fallbackTimer);
+    if (rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
+      try {
+        video.cancelVideoFrameCallback(rvfcId);
+      } catch {
+        // ignore cancel race
+      }
+    }
+    cb();
+  };
+  const fallbackTimer = setTimeout(finish, 120);
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    rvfcId = video.requestVideoFrameCallback(() => finish());
+  } else {
+    requestAnimationFrame(() => finish());
+  }
+  return () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(fallbackTimer);
+    if (rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
+      try {
+        video.cancelVideoFrameCallback(rvfcId);
+      } catch {
+        // ignore cancel race
+      }
+    }
+  };
+}
+
 function resetDshVideoState(): void {
   videoPlayToken += 1;
+  if (cancelPendingVideoFrame) {
+    cancelPendingVideoFrame();
+    cancelPendingVideoFrame = null;
+  }
   if (outgoingPauseTimer) {
     clearTimeout(outgoingPauseTimer);
     outgoingPauseTimer = null;
@@ -428,6 +490,8 @@ function resetDshVideoState(): void {
   videoAEl.onerror = null;
   videoBEl.onended = null;
   videoBEl.onerror = null;
+  videoAEl.classList.remove('is-front', 'is-back', 'is-entering', 'is-instant');
+  videoBEl.classList.remove('is-front', 'is-back', 'is-entering', 'is-instant');
   videoAEl.pause();
   videoBEl.pause();
   frontVideoToken = 0;
@@ -583,6 +647,13 @@ function playDshVideo(
   }
 
   const token = ++videoPlayToken;
+  if (cancelPendingVideoFrame) {
+    cancelPendingVideoFrame();
+    cancelPendingVideoFrame = null;
+  }
+  // Ensure any in-progress fade locks front video at 100% opacity before reusing the back buffer
+  settleInFlightCrossfade();
+
   pendingVideoPetId = pet.id;
   pendingVideoAnim = animName;
   dshOneShotReason = once ? oneShotReason : null;
@@ -620,12 +691,14 @@ function playDshVideo(
       outgoingPauseTimer = null;
     }
 
-    // Clear stale handlers on outgoing buffer immediately so it cannot hijack state while fading out
+    // Clear stale handlers on outgoing buffer immediately so it cannot hijack state while backing
     oldEl.onended = null;
     oldEl.onerror = null;
 
     const finishSwap = (): void => {
       if (token !== videoPlayToken) return;
+      cancelPendingVideoFrame = null;
+      const hadFront = Boolean(frontVideoAnim);
       frontVideoToken = token;
       frontVideoPetId = pet.id;
       frontVideoAnim = animName;
@@ -633,8 +706,20 @@ function playDshVideo(
       pendingVideoPetId = '';
       pendingVideoAnim = '';
 
-      nextEl.classList.add('is-front');
-      oldEl.classList.remove('is-front');
+      if (hadFront) {
+        // Keep outgoing clip at 100% opacity underneath while incoming clip fades smoothly on top
+        oldEl.classList.remove('is-front', 'is-entering', 'is-instant');
+        oldEl.classList.add('is-back');
+        nextEl.classList.remove('is-back', 'is-front', 'is-instant');
+        nextEl.classList.add('is-entering');
+        void nextEl.offsetWidth;
+        nextEl.classList.remove('is-entering');
+        nextEl.classList.add('is-front');
+      } else {
+        oldEl.classList.remove('is-front', 'is-back', 'is-entering', 'is-instant');
+        nextEl.classList.remove('is-back', 'is-entering');
+        nextEl.classList.add('is-front', 'is-instant');
+      }
       activeVideoSlot = nextSlot;
 
       if (once) {
@@ -678,18 +763,26 @@ function playDshVideo(
       }
 
       refreshMousePassThrough();
-      // Keep outgoing clip alive during the 200ms crossfade so it fades smoothly without freezing
-      outgoingPauseTimer = setTimeout(() => {
-        outgoingPauseTimer = null;
-        if (!oldEl.classList.contains('is-front')) {
-          oldEl.pause();
-        }
-      }, VIDEO_CROSSFADE_MS);
+      // Keep outgoing clip alive at 100% opacity behind the incoming fade, then hide & pause it
+      if (hadFront) {
+        outgoingPauseTimer = setTimeout(() => {
+          outgoingPauseTimer = null;
+          if (!oldEl.classList.contains('is-front')) {
+            oldEl.classList.remove('is-back', 'is-entering', 'is-instant');
+            oldEl.pause();
+          }
+        }, VIDEO_CROSSFADE_MS);
+      }
+    };
+
+    const scheduleSwapAfterDecode = (): void => {
+      if (token !== videoPlayToken) return;
+      cancelPendingVideoFrame = waitForDecodedVideoFrame(nextEl, finishSwap);
     };
 
     void nextEl
       .play()
-      .then(() => finishSwap())
+      .then(() => scheduleSwapAfterDecode())
       .catch(() => finishSwap());
   };
 
@@ -863,6 +956,30 @@ let lastTapTs = 0;
 let lastTapScreenX = 0;
 let lastTapScreenY = 0;
 let lastDoubleClickTs = 0;
+let dragMoveRafId: number | null = null;
+let hitTestRafId: number | null = null;
+
+function scheduleDragMoveIpc(): void {
+  if (dragMoveRafId !== null) return;
+  dragMoveRafId = requestAnimationFrame(() => {
+    dragMoveRafId = null;
+    if (isPointerDown && didDrag) {
+      window.agyPetBridge.updatePetDrag();
+    }
+  });
+}
+
+function scheduleMousePassThrough(): void {
+  if (isPointerDown) {
+    setMouseIgnore(false);
+    return;
+  }
+  if (hitTestRafId !== null) return;
+  hitTestRafId = requestAnimationFrame(() => {
+    hitTestRafId = null;
+    refreshMousePassThrough();
+  });
+}
 
 function triggerStageDoubleClick(): void {
   const now = performance.now();
@@ -915,8 +1032,8 @@ stageEl.addEventListener('pointermove', (e) => {
       // ignore if pointer is no longer active
     }
     window.agyPetBridge.startPetDrag();
+    stageEl.classList.add('dragging');
   }
-  stageEl.classList.add('dragging');
   if (currentPet?.dsh && !dshDragActive && currentPet.dsh.drag.length > 0) {
     dshDragActive = true;
     dshOneShotReason = null;
@@ -953,13 +1070,20 @@ stageEl.addEventListener('pointermove', (e) => {
         }
       }
     }
-    window.agyPetBridge.updatePetDrag();
+    scheduleDragMoveIpc();
   }
 });
 
 const finishDrag = (): void => {
   if (!isPointerDown) return;
   isPointerDown = false;
+  if (dragMoveRafId !== null) {
+    cancelAnimationFrame(dragMoveRafId);
+    dragMoveRafId = null;
+    if (didDrag) {
+      window.agyPetBridge.updatePetDrag();
+    }
+  }
   if (activePointerId !== null) {
     try {
       if (stageEl.hasPointerCapture(activePointerId)) {
@@ -979,7 +1103,15 @@ const finishDrag = (): void => {
     currentDshState = null;
     if (currentPet?.dsh) {
       const nextState = snapshot?.display.state ?? 'idle';
-      playDshForState(currentPet, nextState, snapshot?.display.conversationId ?? null);
+      const statePool = getDshPoolForState(currentPet.dsh, nextState);
+      if (frontVideoPetId === currentPet.id && statePool.includes(frontVideoAnim)) {
+        // Short drag ended before the drag clip even swapped to front: keep current clip seamlessly
+        cancelPendingDshLoad();
+        currentDshState = nextState;
+        syncFrontLoopOrRotation(getFrontVideoEl(), frontVideoToken);
+      } else {
+        playDshForState(currentPet, nextState, snapshot?.display.conversationId ?? null);
+      }
     }
   }
   if (didDrag) {
@@ -1060,12 +1192,16 @@ window.addEventListener(
     }
     lastMouseClientX = e.clientX;
     lastMouseClientY = e.clientY;
-    refreshMousePassThrough();
+    scheduleMousePassThrough();
   },
   { passive: true },
 );
 
 document.addEventListener('mouseleave', () => {
+  if (hitTestRafId !== null) {
+    cancelAnimationFrame(hitTestRafId);
+    hitTestRafId = null;
+  }
   lastMouseClientX = -1;
   lastMouseClientY = -1;
   if (!isPointerDown) {

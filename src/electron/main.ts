@@ -80,8 +80,10 @@ let lastDragActivityTs = 0;
 let isApplyingPetBounds = false;
 let isApplyingBubbleBounds = false;
 let isDragging = false;
-let dragPetOffsetX = 0;
-let dragPetOffsetY = 0;
+let dragWinOffsetX = 0;
+let dragWinOffsetY = 0;
+let lastDragWinX = Number.NaN;
+let lastDragWinY = Number.NaN;
 let bubbleReady = false;
 let bubbleMetrics: BubbleMetrics = { visible: false, height: 0 };
 let currentBubblePlacement: LayoutHint['bubblePlacement'] = 'top';
@@ -160,7 +162,11 @@ function setPetBoundsSafe(x: number, y: number, width: number, height: number): 
   }
   isApplyingPetBounds = true;
   try {
-    petWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
+    if (cur.width === rw && cur.height === rh) {
+      petWin.setPosition(rx, ry, false);
+    } else {
+      petWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
+    }
   } catch (err) {
     appendLog(
       'electron',
@@ -312,20 +318,27 @@ function solvePetWindowBounds(
   hasPet: boolean,
   clampToWorkArea: boolean,
 ): { x: number; y: number; cx: number; cy: number } {
+  if (!clampToWorkArea) {
+    const rawWinX = Math.round(desiredCx - width / 2);
+    const rawWinY = Math.round(desiredCy - height / 2);
+    return {
+      x: rawWinX,
+      y: rawWinY,
+      cx: rawWinX + width / 2,
+      cy: rawWinY + height / 2,
+    };
+  }
+
   const target = pickNearestDisplay(desiredCx, desiredCy);
   const wa = target.workArea;
   const { halfW, topHalfH, bottomHalfH } = getPetSafeBounds(scale, isDsh, hasPet);
 
-  const cx = clampToWorkArea
-    ? Math.min(Math.max(desiredCx, wa.x + halfW), wa.x + wa.width - halfW)
-    : desiredCx;
-  const cy = clampToWorkArea
-    ? Math.min(Math.max(desiredCy, wa.y + topHalfH), wa.y + wa.height - bottomHalfH)
-    : desiredCy;
+  const cx = Math.min(Math.max(desiredCx, wa.x + halfW), wa.x + wa.width - halfW);
+  const cy = Math.min(Math.max(desiredCy, wa.y + topHalfH), wa.y + wa.height - bottomHalfH);
 
   const rawWinX = Math.round(cx - width / 2);
   let winY = Math.round(cy - height / 2);
-  if (clampToWorkArea && process.platform === 'darwin') {
+  if (process.platform === 'darwin') {
     // macOS menu bar clamps negative top overhang aggressively; stay gently tucked right under it
     winY = Math.max(winY, wa.y - 12);
   }
@@ -1200,6 +1213,7 @@ function createTrayIcon(): void {
 
 function startCursorTracking(): void {
   cursorTimer = setInterval(() => {
+    if (isDragging) return;
     const ptCheck = screen.getCursorScreenPoint();
 
     // Safety net: restore click-through on bubbleWin if pointer leaves its bounds quickly
@@ -1322,9 +1336,10 @@ function registerIpcHandlers(): void {
     if (latestSnapshot?.config.lockPosition) return;
     const cursor = screen.getCursorScreenPoint();
     const bounds = petWin.getBounds();
-    const petCenter = getPetCenterFromWindow(bounds.x, bounds.y, bounds.width, bounds.height);
-    dragPetOffsetX = cursor.x - petCenter.cx;
-    dragPetOffsetY = cursor.y - petCenter.cy;
+    dragWinOffsetX = cursor.x - bounds.x;
+    dragWinOffsetY = cursor.y - bounds.y;
+    lastDragWinX = bounds.x;
+    lastDragWinY = bounds.y;
     isDragging = true;
     lastDragActivityTs = Date.now();
     // Hide bubble window cleanly while dragging so pet moves smoothly with zero distraction
@@ -1336,23 +1351,17 @@ function registerIpcHandlers(): void {
     if (latestSnapshot?.config.lockPosition) return;
     lastDragActivityTs = Date.now();
     const cursor = screen.getCursorScreenPoint();
-    const scale = latestSnapshot?.config.scale ?? 1;
-    const isDsh = isActiveDshPet();
-    const hasPet = hasInstalledPet();
-    const { width, height } = petWindowDimensions(scale, isDsh, hasPet);
-    const desiredCx = cursor.x - dragPetOffsetX;
-    const desiredCy = cursor.y - dragPetOffsetY;
-    const solved = solvePetWindowBounds(
-      desiredCx,
-      desiredCy,
-      width,
-      height,
-      scale,
-      isDsh,
-      hasPet,
-      false,
-    );
-    setPetBoundsSafe(solved.x, solved.y, width, height);
+    const nextX = Math.round(cursor.x - dragWinOffsetX);
+    const nextY = Math.round(cursor.y - dragWinOffsetY);
+    if (nextX === lastDragWinX && nextY === lastDragWinY) return;
+    lastDragWinX = nextX;
+    lastDragWinY = nextY;
+    isApplyingPetBounds = true;
+    try {
+      petWin.setPosition(nextX, nextY, false);
+    } finally {
+      isApplyingPetBounds = false;
+    }
   });
 
   ipcMain.handle('agy:drag-end', () => commitPosition());

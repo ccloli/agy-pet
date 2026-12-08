@@ -566,18 +566,37 @@ body {
   height: 100%;
   object-fit: contain;
   opacity: 0;
-  z-index: 1;
+  z-index: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease;
+  transition: none;
+}
+
+/* Outgoing clip stays 100% solid underneath so crossfade never dips overall opacity */
+.pet-video.is-back {
+  opacity: 1;
+  z-index: 1;
+  transition: none;
+}
+
+/* Incoming clip initializes at opacity 0 above backdrop before smooth fade-in */
+.pet-video.is-entering {
+  opacity: 0;
+  z-index: 2;
+  transition: none;
 }
 
 .pet-video.is-front {
   opacity: 1;
   z-index: 2;
+  transition: opacity 0.16s ease-out;
+}
+
+.pet-video.is-front.is-instant {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pet-video {
+  .pet-video.is-front {
     transition: none;
   }
 }
