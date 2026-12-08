@@ -76,7 +76,9 @@ let dshOneShotReason: DshOneShotReason | null = null;
 let dshDoneConvId: string | null = null;
 let dshDragActive = false;
 let videoPlayToken = 0;
+let outgoingPauseTimer: ReturnType<typeof setTimeout> | null = null;
 let cancelPendingVideoFrame: (() => void) | null = null;
+const VIDEO_OUTGOING_FADE_MS = 70;
 
 const CODEX_ROW_RUN_RIGHT = 1;
 const CODEX_ROW_RUN_LEFT = 2;
@@ -419,14 +421,31 @@ function cancelPendingDshLoad(): void {
   const backEl = getBackVideoEl();
   backEl.onended = null;
   backEl.onerror = null;
+  backEl.classList.remove('is-preloading', 'is-leaving');
+  backEl.pause();
+}
+
+function settleInFlightTransition(): void {
+  if (outgoingPauseTimer) {
+    clearTimeout(outgoingPauseTimer);
+    outgoingPauseTimer = null;
+  }
+  const frontEl = getFrontVideoEl();
+  const backEl = getBackVideoEl();
+  if (frontVideoAnim) {
+    frontEl.classList.remove('is-preloading', 'is-leaving');
+    frontEl.classList.add('is-front', 'is-instant');
+    void frontEl.offsetWidth;
+  }
+  backEl.classList.remove('is-front', 'is-preloading', 'is-leaving', 'is-instant');
+  backEl.pause();
 }
 
 function waitForDecodedVideoFrame(video: HTMLVideoElement, cb: () => void): () => void {
   let finished = false;
   let rvfcId: number | null = null;
-  const finish = (): void => {
-    if (finished) return;
-    finished = true;
+  let rafId: number | null = null;
+  const cleanupHandles = (): void => {
     clearTimeout(fallbackTimer);
     if (rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
       try {
@@ -434,26 +453,41 @@ function waitForDecodedVideoFrame(video: HTMLVideoElement, cb: () => void): () =
       } catch {
         // ignore cancel race
       }
+      rvfcId = null;
     }
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    cleanupHandles();
     cb();
   };
-  const fallbackTimer = setTimeout(finish, 120);
+  const fallbackTimer = setTimeout(finish, 140);
   if (typeof video.requestVideoFrameCallback === 'function') {
-    rvfcId = video.requestVideoFrameCallback(() => finish());
+    rvfcId = video.requestVideoFrameCallback(() => {
+      rvfcId = null;
+      // Wait one compositor rAF after rVFC while at opacity 0.002 so the YUVA GPU layer is uploaded
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        finish();
+      });
+    });
   } else {
-    requestAnimationFrame(() => finish());
+    rafId = requestAnimationFrame(() => {
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        finish();
+      });
+    });
   }
   return () => {
     if (finished) return;
     finished = true;
-    clearTimeout(fallbackTimer);
-    if (rvfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
-      try {
-        video.cancelVideoFrameCallback(rvfcId);
-      } catch {
-        // ignore cancel race
-      }
-    }
+    cleanupHandles();
   };
 }
 
@@ -463,12 +497,16 @@ function resetDshVideoState(): void {
     cancelPendingVideoFrame();
     cancelPendingVideoFrame = null;
   }
+  if (outgoingPauseTimer) {
+    clearTimeout(outgoingPauseTimer);
+    outgoingPauseTimer = null;
+  }
   videoAEl.onended = null;
   videoAEl.onerror = null;
   videoBEl.onended = null;
   videoBEl.onerror = null;
-  videoAEl.classList.remove('is-front');
-  videoBEl.classList.remove('is-front');
+  videoAEl.classList.remove('is-front', 'is-preloading', 'is-leaving', 'is-instant');
+  videoBEl.classList.remove('is-front', 'is-preloading', 'is-leaving', 'is-instant');
   videoAEl.pause();
   videoBEl.pause();
   frontVideoToken = 0;
@@ -628,6 +666,8 @@ function playDshVideo(
     cancelPendingVideoFrame();
     cancelPendingVideoFrame = null;
   }
+  // Lock current front clip at 100% solid opacity before reusing back buffer
+  settleInFlightTransition();
 
   pendingVideoPetId = pet.id;
   pendingVideoAnim = animName;
@@ -640,7 +680,9 @@ function playDshVideo(
 
   const preferredExt = platform === 'darwin' ? '.mov' : '.webm';
   nextEl.onended = null;
-  nextEl.classList.remove('is-front');
+  nextEl.classList.remove('is-front', 'is-leaving', 'is-instant');
+  // Keep opacity at 0.002 during preload so Chromium actively uploads frame 0 to GPU
+  nextEl.classList.add('is-preloading');
   nextEl.src = assetUrl(pet.id, `anim/${animName}${preferredExt}`);
   nextEl.loop = !once;
   nextEl.muted = true;
@@ -650,6 +692,7 @@ function playDshVideo(
     if (token !== videoPlayToken) return;
     pendingVideoPetId = '';
     pendingVideoAnim = '';
+    nextEl.classList.remove('is-preloading');
     if (once) {
       dshOneShotReason = null;
       dshDoneConvId = null;
@@ -662,6 +705,10 @@ function playDshVideo(
 
   const onReady = (): void => {
     if (token !== videoPlayToken) return;
+    if (outgoingPauseTimer) {
+      clearTimeout(outgoingPauseTimer);
+      outgoingPauseTimer = null;
+    }
 
     // Clear stale handlers on outgoing buffer immediately so it cannot hijack state
     oldEl.onended = null;
@@ -670,6 +717,7 @@ function playDshVideo(
     const finishSwap = (): void => {
       if (token !== videoPlayToken) return;
       cancelPendingVideoFrame = null;
+      const hadFront = Boolean(frontVideoAnim);
       frontVideoToken = token;
       frontVideoPetId = pet.id;
       frontVideoAnim = animName;
@@ -677,10 +725,18 @@ function playDshVideo(
       pendingVideoPetId = '';
       pendingVideoAnim = '';
 
-      // Atomic same-frame hard cut after frame 0 is decoded: zero blank flash, zero ghosting
-      nextEl.classList.add('is-front');
-      oldEl.classList.remove('is-front');
-      oldEl.pause();
+      if (hadFront) {
+        // Asymmetric transition: outgoing clip drops rapidly (~55ms) to avoid double-image overlap,
+        // while incoming clip glides up along a fast logarithmic ease-out curve (110ms).
+        oldEl.classList.remove('is-front', 'is-preloading', 'is-instant');
+        oldEl.classList.add('is-leaving');
+        nextEl.classList.remove('is-preloading', 'is-leaving', 'is-instant');
+        nextEl.classList.add('is-front');
+      } else {
+        oldEl.classList.remove('is-front', 'is-preloading', 'is-leaving', 'is-instant');
+        nextEl.classList.remove('is-preloading', 'is-leaving');
+        nextEl.classList.add('is-front', 'is-instant');
+      }
       activeVideoSlot = nextSlot;
 
       if (once) {
@@ -724,6 +780,15 @@ function playDshVideo(
       }
 
       refreshMousePassThrough();
+      if (hadFront) {
+        outgoingPauseTimer = setTimeout(() => {
+          outgoingPauseTimer = null;
+          if (!oldEl.classList.contains('is-front')) {
+            oldEl.classList.remove('is-leaving', 'is-preloading', 'is-instant');
+            oldEl.pause();
+          }
+        }, VIDEO_OUTGOING_FADE_MS);
+      }
     };
 
     const scheduleSwapAfterDecode = (): void => {

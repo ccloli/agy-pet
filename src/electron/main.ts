@@ -82,6 +82,8 @@ let isApplyingBubbleBounds = false;
 let isDragging = false;
 let dragWinOffsetX = 0;
 let dragWinOffsetY = 0;
+let dragWinWidth = 0;
+let dragWinHeight = 0;
 let lastDragWinX = Number.NaN;
 let lastDragWinY = Number.NaN;
 let bubbleReady = false;
@@ -162,11 +164,9 @@ function setPetBoundsSafe(x: number, y: number, width: number, height: number): 
   }
   isApplyingPetBounds = true;
   try {
-    if (cur.width === rw && cur.height === rh) {
-      petWin.setPosition(rx, ry, false);
-    } else {
-      petWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
-    }
+    // Always use setBounds with explicit width/height (never setPosition) to avoid
+    // Electron's Windows fractional-DPI +1px window growth bug.
+    petWin.setBounds({ x: rx, y: ry, width: rw, height: rh }, false);
   } catch (err) {
     appendLog(
       'electron',
@@ -1335,7 +1335,11 @@ function registerIpcHandlers(): void {
     if (!petWin || petWin.isDestroyed()) return;
     if (latestSnapshot?.config.lockPosition) return;
     const cursor = screen.getCursorScreenPoint();
+    const scale = latestSnapshot?.config.scale ?? 1;
+    const { width, height } = petWindowDimensions(scale, isActiveDshPet(), hasInstalledPet());
     const bounds = petWin.getBounds();
+    dragWinWidth = width;
+    dragWinHeight = height;
     dragWinOffsetX = cursor.x - bounds.x;
     dragWinOffsetY = cursor.y - bounds.y;
     lastDragWinX = bounds.x;
@@ -1358,7 +1362,8 @@ function registerIpcHandlers(): void {
     lastDragWinY = nextY;
     isApplyingPetBounds = true;
     try {
-      petWin.setPosition(nextX, nextY, false);
+      // Explicit width/height prevents Windows fractional-DPI window inflation & cursor drift
+      petWin.setBounds({ x: nextX, y: nextY, width: dragWinWidth, height: dragWinHeight }, false);
     } finally {
       isApplyingPetBounds = false;
     }

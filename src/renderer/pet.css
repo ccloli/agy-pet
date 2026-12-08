@@ -566,13 +566,45 @@ body {
   height: 100%;
   object-fit: contain;
   opacity: 0;
+  visibility: hidden;
   z-index: 0;
   pointer-events: none;
+  transition: none;
 }
 
+/* Preloading clip stays imperceptible (0/255 alpha) yet non-zero so Chromium uploads its YUVA GPU texture */
+.pet-video.is-preloading {
+  opacity: 0.002;
+  visibility: visible;
+  z-index: 1;
+  transition: none;
+}
+
+/* Outgoing clip fades out rapidly (~55ms) to avoid lingering double-image ghosting */
+.pet-video.is-leaving {
+  opacity: 0;
+  visibility: visible;
+  z-index: 1;
+  transition: opacity 55ms ease-out;
+}
+
+/* Incoming clip rises along a fast logarithmic-like ease-out curve for crisp yet smooth transitions */
 .pet-video.is-front {
   opacity: 1;
+  visibility: visible;
   z-index: 2;
+  transition: opacity 110ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pet-video.is-front.is-instant {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-video.is-front,
+  .pet-video.is-leaving {
+    transition: none;
+  }
 }
 
 .empty-badge {
