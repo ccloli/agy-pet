@@ -1,0 +1,103 @@
+name: Release Agy Pet
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1.0; leave empty to use plugin.json version)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (skip Electron binary)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Resolve version and sync manifests
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            let ver = (process.env.INPUT_VERSION || "").trim().replace(/^v/i, "");
+            if (!ver && process.env.GITHUB_REF_TYPE === "tag") {
+              ver = (process.env.GITHUB_REF_NAME || "").trim().replace(/^v/i, "");
+            }
+            if (!ver) ver = manifest.version;
+            if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(ver)) {
+              console.error("Invalid semver version:", ver);
+              process.exit(1);
+            }
+            if (manifest.version !== ver) {
+              manifest.version = ver;
+              fs.writeFileSync("plugin.json", JSON.stringify(manifest, null, 2) + "\n");
+            }
+            if (pkg.version !== ver) {
+              pkg.version = ver;
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${ver}\ntag=v${ver}\n`);
+          '
+
+      - name: Build, typecheck, lint, and test
+        run: npm run check
+
+      - name: Package plugin zip
+        run: |
+          npm run package
+          cp "release/agy-pet-v${{ steps.meta.outputs.version }}.zip" "release/agy-pet.zip"
+          ls -lh release/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease == true && 'true' || 'false' }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "release/agy-pet-v${VERSION}.zip" \
+              "release/agy-pet.zip" \
+              --clobber
+          else
+            EXTRA_FLAGS=""
+            if [ "${PRERELEASE}" = "true" ]; then
+              EXTRA_FLAGS="--prerelease"
+            fi
+            gh release create "${TAG}" \
+              "release/agy-pet-v${VERSION}.zip" \
+              "release/agy-pet.zip" \
+              --title "Agy Pet ${TAG}" \
+              --generate-notes \
+              ${EXTRA_FLAGS}
+          fi
