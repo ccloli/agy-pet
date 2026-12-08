@@ -1073,9 +1073,44 @@ function createBubbleCard(item: SessionBubbleItem): BubbleCardRefs {
   return refs;
 }
 
+const seenDoneUpdatedAt = new Map<string, number>();
+const doneGlowTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+function triggerDoneGlow(el: HTMLElement): void {
+  const prevTimer = doneGlowTimers.get(el);
+  if (prevTimer) clearTimeout(prevTimer);
+  el.classList.remove('is-just-done');
+  // Force reflow so re-triggering on a second completion in the same conversation restarts cleanly
+  void el.offsetWidth;
+  el.classList.add('is-just-done');
+  const timer = setTimeout(() => {
+    el.classList.remove('is-just-done');
+    doneGlowTimers.delete(el);
+  }, 2100);
+  doneGlowTimers.set(el, timer);
+}
+
 function updateBubbleCard(refs: BubbleCardRefs, item: SessionBubbleItem, isOpen: boolean): void {
+  const prevState = refs.lastItem.state;
   refs.lastItem = item;
   refs.detailsEl.dataset.state = item.state;
+
+  if (item.state === 'done') {
+    const prevSeen = seenDoneUpdatedAt.get(item.conversationId);
+    const isFreshCompletion = prevState !== 'done' || prevSeen !== item.updatedAt;
+    seenDoneUpdatedAt.set(item.conversationId, item.updatedAt);
+    if (isFreshCompletion && Date.now() - item.updatedAt < 8_000) {
+      triggerDoneGlow(refs.detailsEl);
+    }
+  } else {
+    seenDoneUpdatedAt.delete(item.conversationId);
+    const prevTimer = doneGlowTimers.get(refs.detailsEl);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      doneGlowTimers.delete(refs.detailsEl);
+    }
+    refs.detailsEl.classList.remove('is-just-done');
+  }
   const resolvedTitle = item.title || tr('pet.defaultConvTitle');
   refs.titleEl.textContent = resolvedTitle;
   refs.titleEl.title = resolvedTitle;
@@ -1262,6 +1297,12 @@ stageEl.addEventListener('pointerdown', (e) => {
 
 stageEl.addEventListener('pointermove', (e) => {
   if (!isPointerDown) return;
+  // If left mouse button was released outside our window (e.g. screenshot overlay stole pointerup),
+  // release the drag immediately so the pet never stays stuck to the cursor.
+  if ((e.buttons & 1) === 0) {
+    finishDrag();
+    return;
+  }
   if (snapshot?.config.lockPosition) return;
   const totalDist = Math.hypot(e.screenX - dragStartX, e.screenY - dragStartY);
   if (!didDrag) {
@@ -1394,8 +1435,18 @@ stageEl.addEventListener('pointerup', (e) => {
 });
 
 stageEl.addEventListener('pointercancel', finishDrag);
+stageEl.addEventListener('lostpointercapture', finishDrag);
 window.addEventListener('pointerup', finishDrag);
-window.addEventListener('blur', finishDrag);
+window.addEventListener('blur', () => {
+  lastIgnoreMouse = null;
+  finishDrag();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    lastIgnoreMouse = null;
+    finishDrag();
+  }
+});
 
 stageEl.addEventListener('dblclick', () => {
   triggerStageDoubleClick();
@@ -1404,6 +1455,10 @@ stageEl.addEventListener('dblclick', () => {
 window.addEventListener(
   'mousemove',
   (e) => {
+    // Also detect stale drags if mouse moves over window without left button pressed
+    if (isPointerDown && (e.buttons & 1) === 0) {
+      finishDrag();
+    }
     lastMouseClientX = e.clientX;
     lastMouseClientY = e.clientY;
     refreshMousePassThrough();
@@ -1415,6 +1470,7 @@ document.addEventListener('mouseleave', () => {
   lastMouseClientX = -1;
   lastMouseClientY = -1;
   if (!isPointerDown) {
+    lastIgnoreMouse = null;
     setMouseIgnore(true);
   }
 });
@@ -1457,6 +1513,15 @@ async function boot(): Promise<void> {
     shellEl.style.setProperty('--pet-offset-x', `${Math.round(hint.petOffsetX)}px`);
     shellEl.style.setProperty('--bubble-offset-x', `${Math.round(hint.bubbleOffsetX)}px`);
     refreshMousePassThrough();
+  });
+
+  window.agyPetBridge.onDragCancel(() => {
+    lastIgnoreMouse = null;
+    finishDrag();
+  });
+
+  window.agyPetBridge.onIgnoreMouseSync((ignore) => {
+    lastIgnoreMouse = ignore;
   });
 
   if (daemonUrl && daemonToken) {

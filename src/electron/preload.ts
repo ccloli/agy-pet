@@ -76,6 +76,17 @@ const bridge = {
     ipcRenderer.on('agy:layout-hint', listener);
     return () => ipcRenderer.removeListener('agy:layout-hint', listener);
   },
+  onDragCancel(handler: () => void): () => void {
+    const listener = (): void => handler();
+    ipcRenderer.on('agy:drag-cancel', listener);
+    return () => ipcRenderer.removeListener('agy:drag-cancel', listener);
+  },
+  onIgnoreMouseSync(handler: (ignore: boolean) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, ignore: boolean): void =>
+      handler(Boolean(ignore));
+    ipcRenderer.on('agy:ignore-mouse-sync', listener);
+    return () => ipcRenderer.removeListener('agy:ignore-mouse-sync', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('agyPetBridge', bridge);

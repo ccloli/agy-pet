@@ -16,6 +16,8 @@ export interface AgyPetBridge {
   getPathForFile(file: File): string;
   onCursorUpdate(handler: (vec: CursorVector) => void): () => void;
   onLayoutHint(handler: (hint: LayoutHint) => void): () => void;
+  onDragCancel(handler: () => void): () => void;
+  onIgnoreMouseSync(handler: (ignore: boolean) => void): () => void;
 }
 
 declare global {
