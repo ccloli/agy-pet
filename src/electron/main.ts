@@ -7,6 +7,7 @@ import {
   nativeImage,
   nativeTheme,
   screen,
+  session,
   shell,
   Tray,
   type MenuItemConstructorOptions,
@@ -17,6 +18,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { resolveLocale, t } from '../core/i18n.ts';
 import { appendLog } from '../core/logger.ts';
+import { buildElectronProxyConfig } from '../core/proxy-fetch.ts';
 import type { DaemonSnapshot, Locale } from '../core/types.ts';
 import {
   focusAntigravityWindow,
@@ -1231,6 +1233,21 @@ if (!singleLock) {
 
   void app.whenReady().then(async () => {
     appendLog('electron', 'INFO', `Electron ready (daemonUrl=${DAEMON_URL || 'none'})`);
+    const envProxy = buildElectronProxyConfig();
+    if (envProxy) {
+      await session.defaultSession
+        .setProxy(envProxy)
+        .then(() => {
+          appendLog('electron', 'INFO', `Applied env proxy rules: ${envProxy.proxyRules}`);
+        })
+        .catch((err) => {
+          appendLog(
+            'electron',
+            'WARN',
+            `Failed to apply env proxy rules: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
     registerIpcHandlers();
     latestSnapshot = await daemonRequest<DaemonSnapshot>('/api/snapshot');
     createPetWindow(latestSnapshot);

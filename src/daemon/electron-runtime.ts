@@ -16,6 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { promisify } from 'node:util';
 import { agyPetHomeDir, dshHomeDir } from '../core/paths.ts';
+import { formatNetworkError, proxyAwareFetch } from '../core/proxy-fetch.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -113,6 +114,7 @@ async function downloadZipToFile(
   url: string,
   destPath: string,
   options: {
+    env?: NodeJS.ProcessEnv;
     connectTimeoutMs?: number;
     stallTimeoutMs?: number;
     maxDownloadTimeoutMs?: number;
@@ -155,10 +157,14 @@ async function downloadZipToFile(
   };
 
   try {
-    const resp = await fetch(url, {
-      redirect: 'follow',
-      signal: controller.signal,
-    });
+    const resp = await proxyAwareFetch(
+      url,
+      {
+        redirect: 'follow',
+        signal: controller.signal,
+      },
+      options.env,
+    );
     if (connectTimer) {
       clearTimeout(connectTimer);
       connectTimer = null;
@@ -315,11 +321,11 @@ export async function ensureElectronBinary(
       for (const url of urls) {
         try {
           options.onLog?.(`Fetching Electron archive from ${url}`);
-          await downloadZipToFile(url, tmpZip, { onProgress: options.onProgress });
+          await downloadZipToFile(url, tmpZip, { env, onProgress: options.onProgress });
           downloaded = true;
           break;
         } catch (err) {
-          lastErr = err instanceof Error ? err.message : String(err);
+          lastErr = formatNetworkError(err);
           options.onLog?.(`Mirror failed (${url}): ${lastErr}`);
           rmSync(tmpZip, { force: true });
         }

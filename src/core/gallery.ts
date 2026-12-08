@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { parseImageDimensions } from './image-meta.ts';
 import { managedPetsDir } from './paths.ts';
 import { loadCodexPetDir, sanitizeSlug } from './pet-registry.ts';
+import { formatNetworkError, proxyAwareFetch } from './proxy-fetch.ts';
 import type { GalleryEntry, GallerySortMode, GallerySourceId, PetRecord } from './types.ts';
 
 interface RawAwesomePetItem {
@@ -262,8 +263,7 @@ async function fetchAwesomeCodexCatalog(
     }
   }
   if (!resp) {
-    const detail = lastError instanceof Error ? lastError.message : String(lastError);
-    throw new Error(`拉取画廊索引失败 (${detail})`);
+    throw new Error(`拉取画廊索引失败 (${formatNetworkError(lastError)})`);
   }
 
   const [payload, statsMap] = await Promise.all([
@@ -352,8 +352,7 @@ async function fetchCodexPetsNetCatalog(
   try {
     page1 = await fetchPage(1);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(`拉取 codex-pets.net 失败 (${detail})`);
+    throw new Error(`拉取 codex-pets.net 失败 (${formatNetworkError(err)})`);
   }
 
   const rawItems: RawCodexPetsNetItem[] = Array.isArray(page1.pets) ? [...page1.pets] : [];
@@ -403,7 +402,7 @@ export async function fetchGalleryCatalog(options: {
   query?: string;
   fetchImpl?: typeof fetch;
 }): Promise<GalleryCatalogResult> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl ?? ((input, init) => proxyAwareFetch(input, init));
   const query = options.query ?? '';
   if (options.source === 'codex-pets') {
     return fetchCodexPetsNetCatalog(options.installedPets, query, options.sort, fetchImpl);
@@ -421,7 +420,7 @@ export async function fetchGalleryIndex(
   indexUrl: string,
   installedPets: PetRecord[],
   query = '',
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (input, init) => proxyAwareFetch(input, init),
   sort: GallerySortMode = 'popular',
 ): Promise<GalleryEntry[]> {
   const result = await fetchAwesomeCodexCatalog(indexUrl, installedPets, query, sort, fetchImpl);
@@ -434,7 +433,7 @@ export async function installGalleryPet(
     GalleryEntry,
     'id' | 'name' | 'description' | 'version' | 'petJsonUrl' | 'spritesheetUrl'
   >,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (input, init) => proxyAwareFetch(input, init),
 ): Promise<PetRecord> {
   if (!/^https?:\/\//i.test(entry.spritesheetUrl)) {
     throw new Error('无效的精灵图下载地址');
